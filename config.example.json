@@ -1,0 +1,176 @@
+{
+  "brand": {
+    "name": "Acme Analytics",
+    "shortName": "acme",
+    "subtitle": "Analytics",
+    "title": "Acme Analytics — Edge Traffic, First-Party Telemetry & Health Probes",
+    "canonicalOrigin": "https://analytics.example.com",
+    "ingestOrigin": "https://example.com",
+    "homeUrl": "https://example.com/",
+    "alertFrom": "Acme Analytics <noreply@example.com>",
+    "mcpServerName": "acme-analytics-mcp",
+    "sidebarLinks": [
+      { "label": "Main Site", "url": "https://example.com/", "icon": "home" },
+      { "label": "Docs", "url": "https://docs.example.com/", "icon": "mail" }
+    ],
+    "footerLinks": [
+      { "label": "example.com", "url": "https://example.com/" },
+      { "label": "docs.example.com", "url": "https://docs.example.com/" },
+      { "label": "analytics.example.com", "url": "https://analytics.example.com/" }
+    ]
+  },
+  "auth": {
+    "mode": "token",
+    "defaultAccountUrl": ""
+  },
+  "domains": {
+    "owned": [
+      "example.com",
+      "app.example.com",
+      "docs.example.com",
+      "api.example.com"
+    ],
+    "cfZones": {
+      "example.com": "00000000000000000000000000000000"
+    },
+    "hostCanonicalMap": {
+      "www.example.com": "example.com"
+    }
+  },
+  "mainlines": [
+    {
+      "id": "web_apps",
+      "title": "Web Apps & Docs",
+      "shortLabel": "Web",
+      "tag": "Core",
+      "kind": "public",
+      "desc": "Public landing pages, main web application, and documentation portal",
+      "groupTitle": "Web Apps & Docs (Frontend + Health)",
+      "groupSubtitle": "Landing site, web app, and documentation"
+    },
+    {
+      "id": "apis",
+      "title": "APIs & Workers",
+      "shortLabel": "APIs",
+      "tag": "Backend",
+      "kind": "infra",
+      "desc": "Edge APIs, webhooks, and scheduled background services",
+      "groupTitle": "APIs & Edge Workers",
+      "groupSubtitle": "Production REST health checks and latency probes"
+    }
+  ],
+  "sites": [
+    {
+      "id": "main-site",
+      "name": "Example Landing Site",
+      "desc": "Public marketing site and pricing page",
+      "url": "https://example.com/",
+      "host": "example.com",
+      "tier": "root",
+      "major": "web_apps",
+      "kind": "public",
+      "cat": "WEB",
+      "catName": "Marketing",
+      "worker": "example-site",
+      "runtime": "Pages",
+      "checkId": "chk-main-site"
+    },
+    {
+      "id": "web-app",
+      "name": "Example Web App",
+      "desc": "Customer dashboard and workspace",
+      "url": "https://app.example.com/",
+      "host": "app.example.com",
+      "tier": "subdomain",
+      "major": "web_apps",
+      "kind": "public",
+      "cat": "APP",
+      "catName": "Product",
+      "worker": "example-app",
+      "runtime": "Workers",
+      "checkId": "chk-web-app",
+      "endpoints": [
+        {
+          "role": "Health API",
+          "label": "/api/health",
+          "url": "https://app.example.com/api/health",
+          "tier": "l2",
+          "checkId": "chk-app-health"
+        }
+      ]
+    },
+    {
+      "id": "docs-site",
+      "name": "Example Docs",
+      "desc": "Developer guides and API reference",
+      "url": "https://docs.example.com/",
+      "host": "docs.example.com",
+      "tier": "subdomain",
+      "major": "web_apps",
+      "kind": "public",
+      "cat": "DOCS",
+      "catName": "Docs",
+      "worker": "example-docs",
+      "runtime": "Pages",
+      "checkId": "chk-docs"
+    },
+    {
+      "id": "core-api",
+      "name": "Core API Gateway",
+      "desc": "Production REST API and webhook receiver",
+      "url": "https://api.example.com/health",
+      "host": "api.example.com",
+      "tier": "subdomain",
+      "major": "apis",
+      "kind": "infra",
+      "surface": "api",
+      "cat": "API",
+      "catName": "Backend",
+      "worker": "example-api",
+      "runtime": "Workers",
+      "checkId": "chk-core-api"
+    }
+  ],
+  "checks": [
+    {
+      "id": "chk-main-site",
+      "group": "web_apps",
+      "label": "Example Landing Site",
+      "url": "https://example.com/",
+      "tier": "root",
+      "kind": "html"
+    },
+    {
+      "id": "chk-web-app",
+      "group": "web_apps",
+      "label": "Example Web App",
+      "url": "https://app.example.com/",
+      "tier": "subdomain",
+      "kind": "html"
+    },
+    {
+      "id": "chk-app-health",
+      "group": "web_apps",
+      "label": "Web App Health API (/api/health)",
+      "url": "https://app.example.com/api/health",
+      "tier": "l2",
+      "kind": "json-ok"
+    },
+    {
+      "id": "chk-docs",
+      "group": "web_apps",
+      "label": "Example Docs",
+      "url": "https://docs.example.com/",
+      "tier": "subdomain",
+      "kind": "html"
+    },
+    {
+      "id": "chk-core-api",
+      "group": "apis",
+      "label": "Core API Gateway (/health)",
+      "url": "https://api.example.com/health",
+      "tier": "subdomain",
+      "kind": "json-ok"
+    }
+  ]
+}

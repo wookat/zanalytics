@@ -1,0 +1,9 @@
+worker.js
+src/generated.js
+dist-oss/
+config.json
+node_modules/
+.wrangler/
+.dev.vars
+__pycache__/
+*.pyc

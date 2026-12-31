@@ -1,0 +1,34 @@
+{
+  "name": "zanalytics",
+  "version": "8.0.0",
+  "private": false,
+  "license": "MIT",
+  "type": "module",
+  "description": "Ultra-fast single-Worker Cloudflare Edge analytics, zero-cookie anti-AdBlock D1 rollup telemetry, semantic uptime probes & AI Agent MCP server",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wookat/zanalytics.git"
+  },
+  "keywords": [
+    "cloudflare-workers",
+    "analytics",
+    "d1",
+    "privacy",
+    "mcp",
+    "uptime",
+    "self-hosted",
+    "anti-adblock"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:example": "node scripts/build.mjs --config config.example.json --out dist-oss/worker.js",
+    "verify:syntax": "node --check worker.js",
+    "test": "npm run build && npm run verify:syntax && npm run test:oss",
+    "test:oss": "node oss.test.mjs",
+    "bench": "npm run build && node bench.mjs",
+    "deploy": "npm test && npx wrangler deploy"
+  }
+}

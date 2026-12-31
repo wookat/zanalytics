@@ -1,0 +1,41 @@
+{
+  // Copy to wrangler.jsonc and replace placeholder IDs & domains.
+  // See README.md for the 5-minute Cloudflare Workers + D1 + KV setup guide.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "my-analytics",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-30",
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "routes": [
+    // 1. Your dashboard domain (or omit custom_domain to test on *.workers.dev first)
+    { "pattern": "analytics.example.com", "custom_domain": true },
+    // 2. Neutral anti-AdBlock first-party beacon & ingest path on your main domain
+    { "pattern": "example.com/z/*", "zone_name": "example.com" }
+  ],
+  "kv_namespaces": [
+    // Create via: npx wrangler kv namespace create STATE
+    { "binding": "STATE", "id": "REPLACE_WITH_YOUR_KV_NAMESPACE_ID" }
+  ],
+  "d1_databases": [
+    {
+      // Create via: npx wrangler d1 create analytics-telemetry
+      // Migrate via: npx wrangler d1 migrations apply analytics-telemetry --remote
+      "binding": "TELEMETRY_DB",
+      "database_name": "analytics-telemetry",
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+    }
+  ],
+  "vars": {
+    "REQUIRE_ACCESS": "1",
+    "AUTH_MODE": "token",
+    "ALERT_FROM": "Acme Analytics <noreply@example.com>"
+    // Optional: set ALERT_EMAIL and secrets ADMIN_TOKEN, CF_ANALYTICS_TOKEN, RESEND_API_KEY, NTFY_URL, or ALERT_WEBHOOK_URL
+  },
+  "triggers": {
+    "crons": ["25 0 * * *", "0 6 * * *"]
+  },
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": true }
+  }
+}
