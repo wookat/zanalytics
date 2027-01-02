@@ -120,7 +120,7 @@ body:not([data-section="overview"]):not([data-section="catalog"]) .topbar-win { 
 
 /* ── Page Layout, Panes, Headers, KPIs & Hairline Grids ── */
 .page { width: 100%; min-width: 0; max-width: var(--c-max-w); margin: 0 auto; padding: 24px clamp(14px, 2.2vw, 28px) 64px; }
-.view-pane { display: none; min-width: 0; width: 100%; } .view-pane.is-active { display: block; }
+.view-pane { display: none; min-width: 0; width: 100%; contain: layout style; } .view-pane.is-active { display: block; }
 .sec-head { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 0 0 16px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
 .sec-head > div:first-child { flex: 1 1 280px; min-width: 0; } .sec-head .top-actions { flex-wrap: wrap; max-width: 100%; }
 .sec-title { font-size: clamp(20px, 2vw, 24px); font-weight: 560; letter-spacing: -.025em; margin: 0; line-height: 1.25; }
@@ -155,7 +155,7 @@ body:not([data-section="overview"]):not([data-section="catalog"]) .topbar-win { 
 .kpi-val-sm { font-size: 13.5px; font-weight: 400; color: var(--text-3); margin-left: 6px; }
 .kpi-sub, .pd-kpi-sub { font-size: 11.5px; color: var(--text-4); margin-top: 8px; font-variant-numeric: tabular-nums; }
 
-.panel, .pd-section, .int-card { padding: 18px 20px; border-radius: var(--c-rad-panel); border: 1px solid var(--border); background: var(--surface); min-width: 0; }
+.panel, .pd-section, .int-card { padding: 18px 20px; border-radius: var(--c-rad-panel); border: 1px solid var(--border); background: var(--surface); min-width: 0; contain: layout style; }
 .pd-section, .int-card { padding: 16px 18px; }
 .panel-head, .pd-sec-head, .int-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
 .panel-title, .pd-sec-title, .int-card-title { font-size: 14px; font-weight: 560; }

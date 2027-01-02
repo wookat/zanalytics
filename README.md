@@ -1,6 +1,6 @@
 # Zalize Analytics (`zanalytics`)
 
-> **One zero-dependency Cloudflare Worker for full-stack Product & Behavioral Analytics (Funnels, User Paths, D1–D30 Cohort Retention, Dynamic Audience Segments, Dual-Track Identity Stitching), Anti-AdBlock First-Party D1 Rollups, De-Noised Cloudflare Edge Logs, Semantic Uptime Probes, a 15-Tool MCP Server, and a Grounded AI Data Analyst — in 3,068 hand-written lines for \$0/month on Cloudflare's free/hobby tier.**
+> **One zero-dependency Cloudflare Worker for full-stack Product & Behavioral Analytics (Funnels, User Paths, D1–D30 Cohort Retention, Dynamic Audience Segments, Dual-Track Identity Stitching), Anti-AdBlock First-Party D1 Rollups, De-Noised Cloudflare Edge Logs, Semantic Uptime Probes, a 15-Tool MCP Server, and a Grounded AI Data Analyst — in 3,108 hand-written lines for \$0/month on Cloudflare's free/hobby tier.**
 
 [中文文档 (README.zh-CN.md)](./README.zh-CN.md) · [Configuration Example](./config.example.json) · [Wrangler Template](./wrangler.example.jsonc) · [Contributing](./CONTRIBUTING.md) · [MIT License](./LICENSE)
 
@@ -10,11 +10,11 @@
 
 Running a multi-product indie studio or SaaS fleet usually forces you to stitch together PostHog/Mixpanel (heavy ClickHouse/Kafka clusters), Plausible/Umami (pageviews only, blocked by AdBlockers without manual proxies), Uptime Kuma, Cloudflare tabs, and ad-hoc LLM scripts.
 
-**Zalize Analytics v10.0** delivers the entire stack in **3,068 hand-written lines** (**2,808 lines of pure JS/CSS + 260 lines of SQL migrations**, cut **-51.5%** from v9.0's 6,325 lines and **-72.2%** from v7.2's 11,024 lines with **zero features removed**) and **zero runtime dependencies**, compiling into a **single Cloudflare Worker** backed by **Cloudflare D1 + KV**:
+**Zalize Analytics v10.0** delivers the entire stack in **3,108 hand-written lines** (**2,848 lines of pure JS/CSS + 260 lines of SQL migrations**, cut **-50.9%** from v9.0's 6,325 lines and **-71.8%** from v7.2's 11,024 lines with **zero features removed**) and **zero runtime dependencies**, compiling into a **single Cloudflare Worker** backed by **Cloudflare D1 + KV**:
 
 | Capability | Plausible / Umami | PostHog Self-Hosted | Zalize Analytics (`zanalytics` v10.0) |
 | --- | --- | --- | --- |
-| **Runtime & Footprint** | VPS + Postgres/ClickHouse | Multi-container Docker + ClickHouse + Kafka | **Single Cloudflare Worker + D1 + KV (3,068 lines total)** |
+| **Runtime & Footprint** | VPS + Postgres/ClickHouse | Multi-container Docker + ClickHouse + Kafka | **Single Cloudflare Worker + D1 + KV (3,108 lines total)** |
 | **Anti-AdBlock First-Party Beacon** | Manual Nginx proxy | Manual reverse proxy | **Built-in neutral path (`/z/v1.js` + `POST /z/e`, 4.4 KB)** |
 | **Dual-Track Identity & Stitching** | Session only | Heavy SDK + cookies | **First-party `localStorage` anonymous ID + `zalizeIdentify()` stitching + `data-mode="strict"` zero-storage mode** |
 | **Behavioral Analytics** | Pageviews & simple events | Funnels, Paths, Retention, Cohorts | **Events/Props Explorer, 2–8 Step Funnels, Forward/Backward Paths, D0–D30/W0–W7 Retention, Lifecycle, Dynamic Cohorts & A/B Compare, Person Timeline** |
@@ -45,13 +45,13 @@ Reproducible via `npm run bench` (50,000 real SQLite rows across 30 days & 8 pro
 | **Beacon Ingestion Throughput (200-batch)** | 4,526 events/sec (v7.2) | **25,400 events/sec** (`7.87 ms` / 200 events) | **5.6×** faster |
 | **Dashboard Warm SSR Shell (Split-Cache)** | 0.45 ms (v9) / 3 KV gets (v7.2) | **0.229 ms** (0 KV gets, 59.0 KB OSS HTML) | **2×** SSR / **-100%** KV reads |
 | **Client-Side Tab Revisit** | Full network round-trip | **`0 ms` instant paint (0 extra `/api/*` calls)** | In-memory SWR + ETag revalidation |
-| **Hand-Written Source Code** | 11,024 L (v7.2) → 6,325 L (v9.0) | **3,068 lines** (2,808 JS/CSS + 260 SQL, 16 files) | **-51.5%** vs v9.0 / **-72.2%** vs v7.2 |
+| **Hand-Written Source Code** | 11,024 L (v7.2) → 6,325 L (v9.0) | **3,108 lines** (2,848 JS/CSS + 260 SQL, 16 files) | **-50.9%** vs v9.0 / **-71.8%** vs v7.2 |
 
 > *Honest note on end-to-end latency*: The `1,229×–262,006×` figures measure server-side compute & query execution on warm L1 SWR isolates (and `0 ms` for revisited browser tabs via client-side SWR). Real-world uncached browser requests still include physical network RTT to your nearest Cloudflare PoP (~15–60 ms); every response exposes exact Worker time via `Server-Timing: app;dur=..., cache;desc="..."`.
 
 ---
 
-## Modular Architecture (16 Files, 3,068 Lines)
+## Modular Architecture (16 Files, 3,108 Lines)
 
 ```text
 zanalytics/

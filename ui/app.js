@@ -24,25 +24,29 @@
     return Object.keys(NAV).find((k) => NAV[k][0] === p) || (NAV[DATA.initialSection] ? DATA.initialSection : "overview");
   };
 
-  // Unified Client-Side SWR Cache (0ms instant tab paint + in-flight dedup + ETag revalidation)
-  const swrMap = new Map(), swrInflight = new Map(), swrDirty = new Set();
+  // Unified Client-Side SWR Cache (0ms instant tab paint + DOM skip + in-flight dedup + ETag revalidation)
+  const swrMap = new Map(), swrInflight = new Map(), swrDirty = new Set(), swrDom = new Map();
+  const paneDirty = { overview: 1, probes: 1, catalog: 1, traffic: 1, integrate: 1, selects: 1 };
   const handleAuth = (r) => {
     if (r.status !== 401) return false;
     location.assign(AUTH_MODE === "token" || !DATA.viewer?.accountUrl ? "/login" : `${DATA.viewer.accountUrl}/?redirect=${encodeURIComponent(location.href)}&app=${location.hostname === CANONICAL_HOST ? "analytics" : "console"}&auto=1`);
     return true;
   };
-  function swrGet(path, onData, { force = false, freshMs = 15000 } = {}) {
+  function swrGet(path, onData, { force = false, freshMs = 15000, domKey = "" } = {}) {
     const url = apiUrl(path), hit = swrMap.get(url), dirty = force || swrDirty.delete(url);
-    if (!dirty && hit) { onData(hit.data, true); if (Date.now() <= hit.freshAt) return Promise.resolve(hit.data); }
+    if (!dirty && hit) {
+      if (!domKey || swrDom.get(domKey) !== hit.data) { if (domKey) swrDom.set(domKey, hit.data); onData(hit.data, true); }
+      if (Date.now() <= hit.freshAt) return Promise.resolve(hit.data);
+    }
     let p = swrInflight.get(url);
     if (!p) {
       p = fetch(url, dirty ? { cache: "no-cache" } : undefined).then((r) => handleAuth(r) ? null : (r.status === 403 ? { _forbidden: 1 } : r.json())).then((d) => { if (d && !d._forbidden) swrMap.set(url, { data: d, freshAt: Date.now() + freshMs }); return d; }).finally(() => swrInflight.delete(url));
       swrInflight.set(url, p);
     }
-    return p.then((d) => { if (d) onData(d, false); return d; }).catch(() => null);
+    return p.then((d) => { if (d) { if (domKey) swrDom.set(domKey, d); onData(d, false); } return d; }).catch(() => null);
   }
   const apiPost = (p, body, method = "POST") => fetch(apiUrl(p), { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => handleAuth(r) ? null : r.json());
-  const swrBust = (pref = "") => { for (const k of swrMap.keys()) if (!pref || k.includes(pref)) { swrMap.delete(k); swrDirty.add(k); } };
+  const swrBust = (pref = "") => { for (const k of swrMap.keys()) if (!pref || k.includes(pref)) { swrMap.delete(k); swrDirty.add(k); } swrDom.clear(); };
 
   const state = {
     section: detectSection(location.pathname), win: "d7", geoMode: "human", topScope: "sites", trendMetric: "uniques",
@@ -306,7 +310,7 @@
   }
 
   /* ── Controls, Ping, Status & Refresh ── */
-  const setWin = (w) => { state.win = w; syncControlUI(); syncUrl(); renderCoverTrafficKpis(); renderTrafficSection(); renderMajors(); renderFleet(); };
+  const setWin = (w) => { state.win = w; syncControlUI(); syncUrl(); renderCoverTrafficKpis(); paneDirty.traffic = paneDirty.catalog = 1; if (state.section === "traffic") { renderTrafficSection(); paneDirty.traffic = 0; } else if (state.section === "catalog") { renderMajors(); renderFleet(); paneDirty.catalog = 0; } };
   bindTabs("cover-win-tabs", "data-win", setWin); bindTabs("traffic-win-tabs", "data-win", setWin);
   bindTabs("trend-metric-tabs", "data-tmetric", (v) => { state.trendMetric = v; syncControlUI(); renderDailyTrend(); });
   bindTabs("geo-mode-tabs", "data-geomode", (v) => { state.geoMode = v; syncControlUI(); renderTrafficSection(); });
@@ -353,11 +357,12 @@
     if ($("sb-probes-badge")) { $("sb-probes-badge").className = `sb-badge ${rep.ok ? "is-ok" : "is-err"}`; $("sb-probes-badge").textContent = rep.ok ? String(rep.total) : `${rep.failedCount} 异常`; }
     document.querySelector('.sb-item[data-nav="probes"]')?.classList.toggle("has-err", !rep.ok);
     const tp = $("topbar-status-pill"); if (tp) { tp.classList.toggle("is-err", !rep.ok); const sp = tp.querySelector("span:last-child"); if (sp) sp.textContent = `${rep.passed}/${rep.total}`; }
-    renderMainlineHealthKpi(); renderIncidents(); renderHistory(); renderDomainBars(); renderGroups(); renderMajors(); renderPinnedBar(); renderFleet();
+    renderMainlineHealthKpi(); renderIncidents(); renderHistory(); paneDirty.overview = paneDirty.probes = paneDirty.catalog = 1;
+    if (state.section === "overview") { renderDomainBars(); paneDirty.overview = 0; } else if (state.section === "probes") { renderGroups(); paneDirty.probes = 0; } else if (state.section === "catalog") { renderMajors(); renderPinnedBar(); renderFleet(); paneDirty.catalog = 0; }
   }
   const fetchStatus = (force) => fetch(apiUrl(force ? "/api/status.json?run=1" : "/api/status.json")).then((r) => handleAuth(r) ? null : (r.status === 403 ? { _forbidden: 1 } : r.json())).then((rep) => { if (rep?.results) applyReport(rep); return rep; });
   $("btn-refresh").onclick = function () { const sp = this.querySelector("span"); this.disabled = true; sp.textContent = "巡检中..."; fetchStatus(true).then((rep) => { sp.textContent = rep?._forbidden ? "仅只读权限" : rep?._cooldownSec > 0 ? `冷却 ${rep._cooldownSec}s` : "立即重测"; if (rep?._forbidden || rep?._cooldownSec > 0) setTimeout(() => { sp.textContent = "立即重测"; }, 2200); }).catch(() => { sp.textContent = "立即重测"; }).finally(() => { this.disabled = false; }); };
-  const hydrateFullTraffic = (force, onDone) => swrGet(force ? "/api/traffic.json?refresh=1" : "/api/traffic.json", (tf) => { if (tf?.windows) { DATA.traffic = tf; renderCoverTrafficKpis(); renderTrafficSection(); renderDailyTrend(); renderMajors(); renderFleet(); } }, { force, freshMs: 45000 }).then((tf) => onDone?.(tf));
+  const hydrateFullTraffic = (force, onDone) => swrGet(force ? "/api/traffic.json?refresh=1" : "/api/traffic.json", (tf) => { if (tf?.windows) { DATA.traffic = tf; renderCoverTrafficKpis(); paneDirty.overview = paneDirty.traffic = paneDirty.catalog = 1; if (state.section === "overview") { renderDailyTrend(); paneDirty.overview = 0; } else if (state.section === "traffic") { renderTrafficSection(); paneDirty.traffic = 0; } else if (state.section === "catalog") { renderMajors(); renderFleet(); paneDirty.catalog = 0; } } }, { force, freshMs: 45000 }).then((tf) => onDone?.(tf));
   $("btn-refresh-traffic").onclick = function () { this.disabled = true; this.textContent = "拉取中..."; hydrateFullTraffic(true, (tf) => { this.disabled = false; this.textContent = tf?._forbidden ? "仅只读权限" : tf?._cooldownSec > 0 ? `冷却 ${tf._cooldownSec}s` : "刷新统计"; if (tf?._forbidden || tf?._cooldownSec > 0) setTimeout(() => { this.textContent = "刷新统计"; }, 2200); }); };
   let autoTimer = null;
   $("btn-auto").onclick = function () { state.autoRefresh = !state.autoRefresh; this.classList.toggle("is-active", state.autoRefresh); if (autoTimer) { clearInterval(autoTimer); autoTimer = null; } if (!state.autoRefresh) { $("auto-label").textContent = "自动刷新"; return; } state.autoSec = 60; $("auto-label").textContent = "60s"; autoTimer = setInterval(() => { if (--state.autoSec <= 0) { state.autoSec = 60; $("auto-label").textContent = "同步中"; fetchStatus(false).finally(() => { if (state.autoRefresh) $("auto-label").textContent = `${state.autoSec}s`; }); } else $("auto-label").textContent = `${state.autoSec}s`; }, 1000); };
@@ -433,7 +438,7 @@
   $("pd-refresh").onclick = function () { if (!state.project) return; this.disabled = true; this.textContent = "拉取中..."; swrBust(state.project); loadDrawerTab(state.project, state.projWin, true); setTimeout(() => { this.disabled = !canOps; this.textContent = "刷新"; }, 900); };
   $("pd-copy-link").onclick = function () { if (state.project) copyText(`${location.origin}${location.pathname}?project=${encodeURIComponent(state.project)}&win=${encodeURIComponent(state.projWin || "d7")}${state.projMode === "telemetry" ? "&tab=telemetry" : ""}`, this); };
   $("pd-body").onclick = (e) => {
-    const jv = e.target.closest("[data-pd-v9]"); if (jv) { const sec = jv.getAttribute("data-pd-v9"), pid = jv.getAttribute("data-pid"); closeProjectDrawer(); if (sec === "funnels") state.funProj = pid; else if (sec === "cohorts") state.cohProj = pid; else if (sec === "ai") state.aiProj = pid; return navigateToSection(sec); }
+    const jv = e.target.closest("[data-pd-v9]"); if (jv) { const sec = jv.getAttribute("data-pd-v9"), pid = jv.getAttribute("data-pid"); closeProjectDrawer(); if (sec === "funnels") state.funProj = pid; else if (sec === "cohorts") { state.cohProj = pid; swrDom.delete("cohorts-root"); } else if (sec === "ai") state.aiProj = pid; return navigateToSection(sec); }
     if (e.target.closest("[data-pd-switch-tel]") && state.project) { state.projMode = "telemetry"; syncDrawerUI(); syncUrl(); return loadTelDrawer(state.project, state.projWin, false); }
     const gi = e.target.closest("[data-pd-goto-int]"); if (gi) { state.integrateProj = gi.getAttribute("data-pd-goto-int") || state.integrateProj; closeProjectDrawer(); return navigateToSection("integrate"); }
     const cp = e.target.closest("[data-pd-copy]"); if (cp) return copyText(cp.getAttribute("data-pd-copy"), cp);
@@ -457,7 +462,7 @@
     draw(); bindTabs("tel-ov-metric-tabs", "data-tovmet", (v) => { state.telOvMetric = v; setSeg("tel-ov-metric-tabs", "data-tovmet", v); draw(); });
     box.onclick = (e) => { const r = e.target.closest("[data-tel-open]"); if (r) { state.projMode = "telemetry"; openProjectDrawer(r.getAttribute("data-tel-open")); } };
   }
-  const loadTelOverview = (w, force) => { const p = "/api/telemetry-overview.json?win=" + encodeURIComponent(w || state.telOvWin || "d7"); if (!swrMap.has(apiUrl(p)) && $("tel-ov-body")) $("tel-ov-body").innerHTML = '<div class="pd-loading">正在聚合 Cloudflare D1 全站第一方埋点数据...</div>'; swrGet(p, (res) => { if (res?.ok) renderTelOverview(res); }, { force }); };
+  const loadTelOverview = (w, force) => { const p = "/api/telemetry-overview.json?win=" + encodeURIComponent(w || state.telOvWin || "d7"); if (!swrMap.has(apiUrl(p)) && $("tel-ov-body")) $("tel-ov-body").innerHTML = '<div class="pd-loading">正在聚合 Cloudflare D1 全站第一方埋点数据...</div>'; swrGet(p, (res) => { if (res?.ok) renderTelOverview(res); }, { force, domKey: "tel-ov-body" }); };
   const syncTelSub = () => { const isOv = state.telSub === "overview"; if ($("tel-ov-body")) $("tel-ov-body").style.display = isOv ? "" : "none"; if ($("tel-events-root")) $("tel-events-root").style.display = isOv ? "none" : ""; setSeg("tel-sub-tabs", "data-telsub", state.telSub); if (!isOv) loadEventsExplorer(false); };
   function loadEventsExplorer(force) {
     const root = $("tel-events-root"); if (!root) return;
@@ -473,14 +478,14 @@
         const sRows = (res.stream || []).map((s) => `<tr><td><span class="proto-pill">${esc(s.event)}</span></td><td>${esc(s.projectName)}</td><td style="font-family:var(--font-mono);font-size:11.5px">${esc(s.path)}</td><td><button type="button" class="mini-btn is-inspect" data-open-person="${esc(s.personId)}">${esc(s.externalUserId || s.personId.slice(0, 14))}</button></td><td style="font-family:var(--font-mono);font-size:11px;color:var(--text-3)">${esc(Object.keys(s.props || {}).length ? JSON.stringify(s.props).slice(0, 60) : (s.durationMs ? fmtDurSec(s.durationMs / 1000) : "-"))}</td><td class="r" style="color:var(--text-4)">${esc(fmtLocal(new Date(s.ts * 1000).toISOString()).replace(" 本地", ""))}</td></tr>`).join("");
         root.innerHTML = toolbar + pnl("实时事件流（点击用户查看完整时间轴）", tbl([["事件"], ["项目"], ["路径"], ["用户"], ["属性 / 停留"], ["时间", 1]], sRows, "暂无实时事件"), `<span class="panel-meta-muted">最新 ${res.stream?.length || 0} 条</span>`);
       }
-      if ($("ev-proj-sel")) $("ev-proj-sel").onchange = (e) => { state.evProj = e.target.value; loadEventsExplorer(false); };
-      if ($("ev-name-sel")) $("ev-name-sel").onchange = (e) => { state.evName = e.target.value; state.evProp = ""; loadEventsExplorer(false); };
-      if ($("ev-prop-sel")) $("ev-prop-sel").onchange = (e) => { state.evProp = e.target.value; loadEventsExplorer(false); };
+      if ($("ev-proj-sel")) $("ev-proj-sel").onchange = (e) => { state.evProj = e.target.value; swrDom.delete("tel-events-root"); loadEventsExplorer(false); };
+      if ($("ev-name-sel")) $("ev-name-sel").onchange = (e) => { state.evName = e.target.value; state.evProp = ""; swrDom.delete("tel-events-root"); loadEventsExplorer(false); };
+      if ($("ev-prop-sel")) $("ev-prop-sel").onchange = (e) => { state.evProp = e.target.value; swrDom.delete("tel-events-root"); loadEventsExplorer(false); };
       if ($("ev-reload-btn")) $("ev-reload-btn").onclick = () => loadEventsExplorer(true);
-      root.onclick = (e) => { const ep = e.target.closest("[data-ev-pick]"); if (ep) { state.evName = ep.getAttribute("data-ev-pick"); state.evProp = ""; loadEventsExplorer(false); return; } const op = e.target.closest("[data-open-person]"); if (op) openPersonDrawer(op.getAttribute("data-open-person")); };
-    }, { force });
+      root.onclick = (e) => { const ep = e.target.closest("[data-ev-pick]"); if (ep) { state.evName = ep.getAttribute("data-ev-pick"); state.evProp = ""; swrDom.delete("tel-events-root"); loadEventsExplorer(false); return; } const op = e.target.closest("[data-open-person]"); if (op) openPersonDrawer(op.getAttribute("data-open-person")); };
+    }, { force, domKey: "tel-events-root" });
   }
-  bindTabs("tel-sub-tabs", "data-telsub", (v) => { state.telSub = v; syncTelSub(); });
+  bindTabs("tel-sub-tabs", "data-telsub", (v) => { state.telSub = v; swrDom.delete("tel-events-root"); syncTelSub(); });
   bindTabs("tel-ov-win-tabs", "data-telwin", (v) => { state.telOvWin = v; setSeg("tel-ov-win-tabs", "data-telwin", v); loadTelOverview(v, false); if (state.telSub !== "overview") loadEventsExplorer(false); });
   if ($("btn-refresh-tel-ov")) $("btn-refresh-tel-ov").onclick = () => { swrBust("/api/telemetry"); swrBust("/api/events"); loadTelOverview(state.telOvWin, true); if (state.telSub !== "overview") loadEventsExplorer(true); };
 
@@ -489,9 +494,10 @@
     const opts = (all) => (all ? '<option value="*">全部项目 (Studio-Wide)</option>' : "") + (DATA.items.length ? DATA.majors.map((m) => { const l = DATA.items.filter((it) => it.major === m.id); return l.length ? `<optgroup label="${esc(m.title)}">${l.map((it) => `<option value="${esc(it.id)}">${esc(it.name)} (${esc(it.id)})</option>`).join("")}</optgroup>` : ""; }).join("") : `<option value="${esc(defPid)}">${esc(defPid)}</option>`);
     const bind = (id, all, cur, cb) => { const el = $(id); if (!el) return cur; el.innerHTML = opts(all); if ([...el.options].some((o) => o.value === cur)) el.value = cur; else if (el.options.length) el.selectedIndex = 0; el.onchange = () => cb(el.value); return el.value; };
     state.funProj = bind("fun-proj-select", false, state.funProj, (v) => { state.funProj = v; loadFunnelsView(); });
-    state.cohProj = bind("coh-proj-select", true, state.cohProj, (v) => { state.cohProj = v; loadCohortsView(); });
+    state.cohProj = bind("coh-proj-select", true, state.cohProj, (v) => { state.cohProj = v; swrDom.delete("cohorts-root"); loadCohortsView(); });
     state.aiProj = bind("ai-proj-select", true, state.aiProj, (v) => { state.aiProj = v; });
-    state.integrateProj = bind("int-proj-select", false, state.integrateProj, (v) => { state.integrateProj = v; renderIntegrateView(); });
+    state.integrateProj = bind("int-proj-select", false, state.integrateProj, (v) => { state.integrateProj = v; paneDirty.integrate = 0; renderIntegrateView(); });
+    paneDirty.selects = 0;
   }
   const loadFunnelsView = () => state.funMode === "paths" ? renderPathsView() : swrGet(`/api/funnels.json?id=${encodeURIComponent(state.funProj)}`, (s) => { state.funSaved = s?.funnels || []; renderFunnelBuilder(); runCurrentFunnel(); });
   function renderFunnelBuilder() {
@@ -535,8 +541,8 @@
       const rows = (res.matrix || []).map((m) => `<tr><td>${esc(m.cohort)}</td><td>${fmtNum(m.size)}</td>${m.pct.map((p, i) => p === null ? '<td style="color:var(--text-4)">—</td>' : `<td class="v9-ret-cell" style="background:rgba(16,185,129,${(0.08 + Math.min(1, p / 100) * 0.55).toFixed(2)})" title="${m.retained[i]} / ${m.size} 人">${p}%</td>`).join("")}</tr>`).join("");
       const life = (res.lifecycle || []).slice(-10).map((l) => `<tr><td>${esc(l.day)}</td><td class="r" style="color:var(--ok)">+${fmtNum(l.newUsers)}</td><td class="r">${fmtNum(l.retained)}</td><td class="r" style="color:var(--accent-ink)">+${fmtNum(l.resurrected)}</td><td class="r" style="color:var(--text-4)">-${fmtNum(l.dormant)}</td></tr>`).join("");
       root.innerHTML = `<div class="v9-stack">${kpiCards("tel-kpi-grid", [["日活用户 (DAU)", "今日", "", fmtNum(st.dau), "去重 person_id"], ["周活用户 (WAU)", "近 7 天", " is-muted", fmtNum(st.wau), `WAU/MAU ${st.wauMauPct || 0}%`], ["月活用户 (MAU)", "近 30 天", " is-muted", fmtNum(st.mau), "365天 user_daily 预聚合"], ["产品黏性 (DAU/MAU)", "Stickiness", "", `${st.dauMauPct || 0}%`, "高频留存健康度"]])}${pnl(`队列留存热力图（${state.retUnit === "week" ? "按周 W0–W7" : "按日 D0–D30"}）`, tbl([["首访队列"], ["基数"], ...offs.map((o) => [`${ul}+${o}`])], rows, "暂无留存队列", "v9-ret-table"), segBtns("ret-unit-tabs", "data-runit", [["day", "按日"], ["week", "按周"]], state.retUnit))}${pnl("近 10 日用户生命周期四象限", tbl([["日期"], ["新增", 1], ["持续活跃", 1], ["回流", 1], ["休眠", 1]], life), '<span class="panel-meta-muted">新增 · 持续活跃 · 回流 · 休眠</span>')}</div>`;
-      bindTabs("ret-unit-tabs", "data-runit", (u) => { state.retUnit = u; renderRetentionView(); });
-    });
+      bindTabs("ret-unit-tabs", "data-runit", (u) => { state.retUnit = u; swrDom.delete("cohorts-root"); renderRetentionView(); });
+    }, { domKey: "cohorts-root" });
   }
   function renderCohortManagerView() {
     const root = $("cohorts-root"); if (!root) return;
@@ -549,10 +555,10 @@
       const detail = ev.ok ? pnl(`人群画像：${esc(ev.cohort?.name || state.activeCohort)}（${fmtNum(ev.count)} 人）`, `<div class="v9-grid-2"><div><div class="panel-meta-muted" style="margin-bottom:6px">终端 & 引流分布</div><div class="pd-pill-wrap">${(ev.devices || []).map((d) => `<span class="pd-stat-pill">${esc(d.key)} <strong>${fmtNum(d.count)}</strong></span>`).join("")}${(ev.referrers || []).slice(0, 5).map((r) => `<span class="pd-stat-pill">${esc(r.host)} <strong>${fmtNum(r.count)}</strong></span>`).join("")}</div></div><div><div class="panel-meta-muted" style="margin-bottom:6px">样本用户（点击查看时间轴）</div><div class="pd-pill-wrap">${(ev.samplePersons || []).slice(0, 8).map((u) => `<button type="button" class="mini-btn is-inspect" data-open-person="${esc(u.personId)}">${esc(u.externalUserId || u.personId.slice(0, 12))}</button>`).join("") || '<span class="panel-meta-muted">暂无</span>'}</div></div></div>`, `<span class="panel-meta-muted">实名 ${ev.identifiedPct || 0}% · 均活跃 ${ev.avgActiveDays || 0} 天 · 均事件 ${ev.avgEvents || 0}</span>`) : "";
       const create = canOps ? pnl("新建自定义人群规则", `<div class="v9-bar" style="margin-bottom:0"><input class="v9-input" id="nc-id" placeholder="人群 ID"><input class="v9-input" id="nc-name" placeholder="人群名称">${sel("nc-field", [["active_days", "活跃天数"], ["total_events", "事件总数"], ["projects_count", "跨站项目数"], ["is_identified", "是否实名 (0/1)"], ["device", "终端"], ["first_referrer", "首访引流"], ["country", "国家代码"], ["did_event", "做过事件"]], "active_days")}${sel("nc-cmp", [[">=", ">="], ["==", "=="], ["contains", "包含"]], ">=")}<input class="v9-input" id="nc-val" placeholder="阈值或事件名"><button type="button" class="btn btn-primary" id="btn-save-coh">保存人群</button><span class="panel-meta-muted" id="nc-msg"></span></div>`, '<span class="panel-meta-muted">参数化安全规则引擎</span>') : "";
       root.innerHTML = `<div class="v9-stack"><section class="v9-coh-grid">${cards}</section>${detail}${pnl("人群横向对比（A vs B）", '<div id="cmp-result"><div class="panel-meta-muted">点击「开始对比」查看两组人群活跃度与行为差异。</div></div>', `<div class="top-actions">${sel("cmp-a", cList, state.cmpA)}<span class="panel-meta-muted">vs</span>${sel("cmp-b", cList, state.cmpB)}<button type="button" class="btn" id="btn-run-cmp">开始对比</button></div>`)}${create}</div>`;
-      root.onclick = (e) => { const ec = e.target.closest("[data-eval-coh]"); if (ec) { state.activeCohort = ec.getAttribute("data-eval-coh"); return renderCohortManagerView(); } const op = e.target.closest("[data-open-person]"); if (op) openPersonDrawer(op.getAttribute("data-open-person")); };
+      root.onclick = (e) => { const ec = e.target.closest("[data-eval-coh]"); if (ec) { state.activeCohort = ec.getAttribute("data-eval-coh"); swrDom.delete("cohorts-root"); return renderCohortManagerView(); } const op = e.target.closest("[data-open-person]"); if (op) openPersonDrawer(op.getAttribute("data-open-person")); };
       if ($("btn-run-cmp")) $("btn-run-cmp").onclick = () => { state.cmpA = $("cmp-a").value; state.cmpB = $("cmp-b").value; apiPost("/api/cohorts/compare", { cohortA: state.cmpA, cohortB: state.cmpB, projectId: state.cohProj, win: "d7" }).then((cr) => { if (!cr?.ok) return; const r = [["人群规模", fmtNum(cr.cohortA.count), fmtNum(cr.cohortB.count), (cr.diff.sizeDiff >= 0 ? "+" : "") + cr.diff.sizeDiff], ["平均活跃天数", cr.cohortA.avgActiveDays, cr.cohortB.avgActiveDays, (cr.diff.avgActiveDaysDiff >= 0 ? "+" : "") + cr.diff.avgActiveDaysDiff], ["人均事件数", cr.cohortA.avgEvents, cr.cohortB.avgEvents, (cr.diff.avgEventsDiff >= 0 ? "+" : "") + cr.diff.avgEventsDiff], ["实名占比", cr.cohortA.identifiedPct + "%", cr.cohortB.identifiedPct + "%", "—"]]; $("cmp-result").innerHTML = tbl([["指标"], [esc(cr.cohortA.cohort.name), 1], [esc(cr.cohortB.cohort.name), 1], ["差值 (A-B)", 1]], r.map(([m, a, b, d]) => `<tr><td>${m}</td><td class="r">${a}</td><td class="r">${b}</td><td class="r">${d}</td></tr>`).join("")); }); };
       if ($("btn-save-coh")) $("btn-save-coh").onclick = () => { const field = $("nc-field").value, rawVal = $("nc-val").value.trim(), cond = field === "did_event" ? { field: "did_event", event: rawVal, window_days: 30, min_count: 1 } : { field, cmp: $("nc-cmp").value, value: isNaN(Number(rawVal)) ? rawVal : Number(rawVal) }; apiPost("/api/cohorts", { id: $("nc-id").value, name: $("nc-name").value, projectId: state.cohProj, rules: { op: "AND", conditions: [cond] } }).then((sr) => { if ($("nc-msg")) $("nc-msg").textContent = sr?.ok ? "✓ 已创建" : `✗ ${sr?.error || "参数错误"}`; if (sr?.ok) { swrBust("/api/cohorts"); state.activeCohort = sr.id; renderCohortManagerView(); } }); };
-    });
+    }, { domKey: "cohorts-root" });
   }
   function renderPersonsView() {
     const root = $("cohorts-root"); if (!root) return;
@@ -562,12 +568,12 @@
       if (!res?.ok) { root.innerHTML = '<div class="pd-notice">用户目录暂不可用。</div>'; return; }
       const pRows = (res.persons || []).map((u) => `<tr data-open-person="${esc(u.personId)}" style="cursor:pointer"><td><span class="v9-tag ${u.isIdentified ? "is-id" : "is-anon"}">${u.isIdentified ? "实名" : (u.kind === "anon" ? "匿名" : "哈希")}</span> <strong style="font-family:var(--font-mono);font-size:12px">${esc(u.externalUserId || u.personId)}</strong></td><td>${esc((u.projects || []).join(", "))}</td><td>${esc(u.country || "-")} · ${esc(u.device)}</td><td class="r">${fmtNum(u.activeDays)} 天</td><td class="r">${fmtNum(u.totalEvents)}</td><td class="r" style="color:var(--text-4)">${esc(fmtLocal(new Date(u.lastSeenTs * 1000).toISOString()).replace(" 本地", ""))}</td></tr>`).join("");
       root.innerHTML = `<div class="v9-bar">${sel("per-kind-sel", [["all", `全部身份 (${fmtNum(res.total)})`], ["identified", "仅已登录实名"], ["anon", "仅匿名长周期"], ["hash", "仅无存储哈希"]], state.perKind)}<input class="v9-input" id="per-q-inp" value="${esc(state.perQ)}" placeholder="搜用户 ID / 国家 / 来源..."><button type="button" class="btn" id="per-go-btn">检索</button></div>${pnl(`用户画像目录（共 ${fmtNum(res.total)} 人 · 点击查看时间轴）`, tbl([["用户标识"], ["跨站足迹"], ["地区 / 设备"], ["活跃天数", 1], ["总事件", 1], ["最近活跃", 1]], pRows, "暂无匹配用户"))}`;
-      $("per-kind-sel").onchange = (e) => { state.perKind = e.target.value; renderPersonsView(); };
-      $("per-go-btn").onclick = () => { state.perQ = $("per-q-inp").value.trim(); renderPersonsView(); };
+      $("per-kind-sel").onchange = (e) => { state.perKind = e.target.value; swrDom.delete("cohorts-root"); renderPersonsView(); };
+      $("per-go-btn").onclick = () => { state.perQ = $("per-q-inp").value.trim(); swrDom.delete("cohorts-root"); renderPersonsView(); };
       root.onclick = (e) => { const tr = e.target.closest("[data-open-person]"); if (tr) openPersonDrawer(tr.getAttribute("data-open-person")); };
-    });
+    }, { domKey: "cohorts-root" });
   }
-  bindTabs("coh-sub-tabs", "data-cohsub", (v) => { state.cohSub = v; setSeg("coh-sub-tabs", "data-cohsub", v); loadCohortsView(); });
+  bindTabs("coh-sub-tabs", "data-cohsub", (v) => { state.cohSub = v; setSeg("coh-sub-tabs", "data-cohsub", v); swrDom.delete("cohorts-root"); loadCohortsView(); });
   const closePersonDrawer = () => setOverlay(["person-drawer", "person-backdrop"], false);
   function openPersonDrawer(personId) {
     setOverlay(["person-drawer", "person-backdrop"], true); if ($("per-title")) $("per-title").textContent = personId;
@@ -584,7 +590,7 @@
   }
   if ($("per-close")) $("per-close").onclick = closePersonDrawer; if ($("person-backdrop")) $("person-backdrop").onclick = closePersonDrawer;
 
-  const loadAiView = (force = false) => swrGet("/api/insights.json?limit=15", (res) => { state.insights = res?.insights || []; renderAiView(); }, { force });
+  const loadAiView = (force = false) => swrGet("/api/insights.json?limit=15", (res) => { state.insights = res?.insights || []; renderAiView(); }, { force, domKey: "ai-root" });
   function renderAiView() {
     const root = $("ai-root"); if (!root) return;
     const presets = ["诊断近 7 天全站流量与转化异动，给出 3 条可执行建议", "分析当前项目的用户留存（D1/D7）和黏性（DAU/MAU）健康度", "对比「已登录实名用户」与「移动端人群」的活跃与行为差异", "查一下最热门的自定义转化事件及各属性分布"];
@@ -607,15 +613,27 @@
   }
   if ($("int-test-btn")) $("int-test-btn").onclick = function () { const pid = state.integrateProj || defPid, stEl = $("int-test-status"); this.disabled = true; this.textContent = "发送中..."; sendSmokeTest(pid, "integrate").then((r) => { swrBust("/api/telemetry"); if (stEl) { stEl.className = "int-test-status is-visible" + (r.ok ? "" : " is-err"); stEl.innerHTML = r.ok ? `<span>✓ 已通过 POST /z/e 写入 D1（project=${esc(pid)} · HTTP ${r.status}）</span><button type="button" class="mini-btn is-inspect" data-int-open-drawer="${esc(pid)}">查看项目埋点</button>` : `<span>✗ 上报失败（HTTP ${r.status}）</span>`; } }).finally(() => { this.disabled = false; this.textContent = "发送冒烟测试事件"; }); };
 
-  /* ── Router, Sidebar, Command Palette & Boot ── */
+  /* ── Router, Lazy Dirty-Tracked Panes, Sidebar, Command Palette & Boot ── */
   const setSb = (o) => { document.body.classList.toggle("is-sb-open", o); $("sb-backdrop")?.classList.toggle("is-open", o); };
-  const ensureWorldMap = () => { if (WORLD_MAP || WORLD_MAP_LOADING) return; WORLD_MAP_LOADING = true; fetch(apiUrl("/assets/world-map.json?v=" + encodeURIComponent(DATA.assetVer || "100"))).then((r) => r.ok ? r.json() : null).then((wm) => { WORLD_MAP_LOADING = false; if (wm?.countries) { WORLD_MAP = wm; renderTrafficSection(); } }).catch(() => { WORLD_MAP_LOADING = false; }); };
+  const ensureWorldMap = () => { if (WORLD_MAP || WORLD_MAP_LOADING) return; WORLD_MAP_LOADING = true; fetch(apiUrl("/assets/world-map.json?v=" + encodeURIComponent(DATA.assetVer || "100"))).then((r) => r.ok ? r.json() : null).then((wm) => { WORLD_MAP_LOADING = false; if (wm?.countries) { WORLD_MAP = wm; paneDirty.traffic = 1; if (state.section === "traffic") { renderTrafficSection(); paneDirty.traffic = 0; } } }).catch(() => { WORLD_MAP_LOADING = false; }); };
+  const ensureSelects = () => { if (paneDirty.selects) populateProjectSelects(); else { if ($("fun-proj-select")) $("fun-proj-select").value = state.funProj; if ($("coh-proj-select")) $("coh-proj-select").value = state.cohProj; if ($("ai-proj-select")) $("ai-proj-select").value = state.aiProj; if ($("int-proj-select")) $("int-proj-select").value = state.integrateProj; } };
+  const renderSectionIfDirty = (sec) => {
+    if (sec === "overview") { if (paneDirty.overview) { renderDailyTrend(); renderDomainBars(); paneDirty.overview = 0; } }
+    else if (sec === "probes") { if (paneDirty.probes) { renderGroups(); paneDirty.probes = 0; } }
+    else if (sec === "catalog") { if (paneDirty.catalog) { renderMajors(); renderSubChips(); renderPinnedBar(); renderFleet(); paneDirty.catalog = 0; } }
+    else if (sec === "traffic") { ensureWorldMap(); if (paneDirty.traffic) { renderTrafficSection(); paneDirty.traffic = 0; } }
+    else if (sec === "telemetry") { loadTelOverview(state.telOvWin, false); syncTelSub(); }
+    else if (sec === "funnels") { ensureSelects(); loadFunnelsView(); }
+    else if (sec === "cohorts") { ensureSelects(); loadCohortsView(); }
+    else if (sec === "ai") { ensureSelects(); loadAiView(); }
+    else if (sec === "integrate") { ensureSelects(); if (paneDirty.integrate) { renderIntegrateView(); paneDirty.integrate = 0; } }
+  };
   const syncSectionUI = (sec) => { const [, g, t] = NAV[sec] || NAV.overview; document.body.setAttribute("data-section", sec); $$("[data-view-pane]").forEach((p) => p.classList.toggle("is-active", p.getAttribute("data-view-pane") === sec)); $$(".sb-item[data-nav]").forEach((e) => e.classList.toggle("is-active", e.getAttribute("data-nav") === sec)); if ($("topbar-crumb-group")) $("topbar-crumb-group").textContent = g; if ($("topbar-crumb-page")) $("topbar-crumb-page").textContent = t; document.title = `${t} — ${BRAND_NAME}`; };
   function navigateToSection(sec, opts = {}) {
     if (!NAV[sec]) sec = "overview"; state.section = sec; syncSectionUI(sec); setSb(false);
     if (!opts.skipHistory) { try { const u = secPath(sec) + buildSearch(sec); if (location.pathname + location.search !== u) history.pushState({ section: sec }, "", u); } catch {} }
     if (!opts.keepScroll) scrollTo({ top: 0, behavior: "instant" });
-    ({ traffic: () => { ensureWorldMap(); renderTrafficSection(); }, telemetry: () => { loadTelOverview(state.telOvWin, false); syncTelSub(); }, funnels: () => { populateProjectSelects(); loadFunnelsView(); }, cohorts: () => { populateProjectSelects(); loadCohortsView(); }, ai: () => { populateProjectSelects(); loadAiView(); }, integrate: () => { populateProjectSelects(); renderIntegrateView(); }, overview: () => { renderDailyTrend(); renderDomainBars(); } })[sec]?.();
+    renderSectionIfDirty(sec);
   }
   document.addEventListener("click", (e) => { const nav = e.target.closest("[data-nav]"); if (!nav || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button === 1) return; const sec = nav.getAttribute("data-nav"); if (sec && NAV[sec]) { e.preventDefault(); navigateToSection(sec); } });
   addEventListener("popstate", () => { navigateToSection(detectSection(location.pathname), { skipHistory: true, keepScroll: true }); const pid = (new URLSearchParams(location.search).get("project") || "").trim(); pid && pid !== state.project ? openProjectDrawer(pid) : (!pid && state.project && closeProjectDrawer()); });
@@ -646,15 +664,14 @@
     else if (e.key.toLowerCase() === "t" && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) toggleTheme();
   });
 
-  syncSectionUI(state.section); syncControlUI(); populateProjectSelects();
-  renderCoverTrafficKpis(); renderMainlineHealthKpi(); renderIncidents(); renderHistory(); renderDailyTrend(); renderDomainBars(); renderTrafficSection(); renderGroups(); renderMajors(); renderSubChips(); renderPinnedBar(); renderFleet();
-  ({ traffic: ensureWorldMap, telemetry: () => { loadTelOverview(state.telOvWin, false); syncTelSub(); }, funnels: loadFunnelsView, cohorts: loadCohortsView, ai: loadAiView, integrate: renderIntegrateView })[state.section]?.();
+  syncSectionUI(state.section); syncControlUI();
+  renderCoverTrafficKpis(); renderMainlineHealthKpi(); renderIncidents(); renderHistory(); renderSectionIfDirty(state.section);
   if (CATALOG_LOADING) {
     fetch(apiUrl("/assets/catalog.json?v=" + encodeURIComponent(DATA.assetVer || "100"))).then((r) => r.ok ? r.json() : []).then((items) => {
       if (!Array.isArray(items)) return;
-      DATA.items = items; CATALOG_LOADING = false; rebuildLookups(); FLAT_ENDPOINTS = buildFlatEndpoints(); syncControlUI(); populateProjectSelects();
-      renderTrafficSection(); renderGroups(); renderMajors(); renderSubChips(); renderPinnedBar(); renderFleet();
-      if (state.section === "integrate") renderIntegrateView();
+      DATA.items = items; CATALOG_LOADING = false; rebuildLookups(); FLAT_ENDPOINTS = buildFlatEndpoints(); syncControlUI();
+      paneDirty.probes = paneDirty.catalog = paneDirty.traffic = paneDirty.selects = paneDirty.integrate = 1;
+      renderSectionIfDirty(state.section);
       if (state.project) openProjectDrawer(state.project);
     }).catch(() => { CATALOG_LOADING = false; });
   } else if (state.project) openProjectDrawer(state.project);

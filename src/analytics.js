@@ -222,13 +222,16 @@ export async function queryRetentionAndLifecycle(env, optsOrPid = {}, unitArg = 
   return swrRun(db, `ret:${projectId}:${unit}:${cohortId}`, opts, async () => {
     const todayEp = Math.floor(Date.now() / 86400000), sinceDay = epToIso(todayEp - (unit === "week" ? 63 : 35));
     const cf = await resolveCohortFilter(env, cohortId, projectId, "d.person_id"); if (!cf.ok) return cf;
-    const pC = projectId !== "*" ? "d.project_id = ?" : "1=1", pP = projectId !== "*" ? [projectId] : [];
+    const pC = projectId !== "*" ? "d.project_id = ?" : "1=1", pP = projectId !== "*" ? [projectId] : [], fastPersons = projectId === "*" && !cohortId;
     const [actR, firstR] = await Promise.all([
-      db.prepare(`${cf.cteSql}SELECT DISTINCT d.day, d.person_id FROM telemetry_user_daily d WHERE ${pC} AND d.day >= ?${cf.clause}`).bind(...cf.cteParams, ...pP, sinceDay, ...cf.whereParams).all(),
-      db.prepare(`${cf.cteSql}SELECT d.person_id, MIN(d.day) AS first_day FROM telemetry_user_daily d WHERE ${pC}${cf.clause} GROUP BY d.person_id`).bind(...cf.cteParams, ...pP, ...cf.whereParams).all(),
+      db.prepare(`${cf.cteSql}SELECT ${projectId === "*" ? "DISTINCT " : ""}d.day, d.person_id FROM telemetry_user_daily d WHERE ${pC} AND d.day >= ?${cf.clause}`).bind(...cf.cteParams, ...pP, sinceDay, ...cf.whereParams).all(),
+      fastPersons
+        ? db.prepare("SELECT person_id, CAST(first_seen_ts / 86400 AS INTEGER) AS first_ep FROM telemetry_persons").bind().all()
+        : db.prepare(`${cf.cteSql}SELECT d.person_id, MIN(d.day) AS first_day FROM telemetry_user_daily d WHERE ${pC}${cf.clause} GROUP BY d.person_id`).bind(...cf.cteParams, ...pP, ...cf.whereParams).all(),
     ]);
     const firstEp = new Map(), byEp = new Map(), epsByP = new Map();
-    for (const r of (firstR?.results || [])) firstEp.set(r.person_id, isoToEp(r.first_day));
+    if (fastPersons) for (const r of (firstR?.results || [])) firstEp.set(r.person_id, +r.first_ep);
+    else for (const r of (firstR?.results || [])) firstEp.set(r.person_id, isoToEp(r.first_day));
     for (const r of (actR?.results || [])) {
       const ep = isoToEp(r.day);
       let s = byEp.get(ep); if (!s) { s = new Set(); byEp.set(ep, s); } s.add(r.person_id);
@@ -255,14 +258,16 @@ export async function queryRetentionAndLifecycle(env, optsOrPid = {}, unitArg = 
       }
       return { cohort: epToIso(baseEp), size, retained, pct };
     });
-    const lifecycle = [];
+    // O(U) sliding-window 7-day lifecycle (exact equivalent of prev7 union, ~10x fewer Set ops)
+    const lifecycle = [], prev7Cnt = new Map();
+    for (let ep = todayEp - 20; ep <= todayEp - 14; ep++) { const ps = byEp.get(ep); if (ps) for (const p of ps) prev7Cnt.set(p, (prev7Cnt.get(p) || 0) + 1); }
     for (let i = 13; i >= 0; i--) {
-      const ep = todayEp - i, cur = byEp.get(ep), prev7 = new Set();
-      for (let j = 1; j <= 7; j++) { const ps = byEp.get(ep - j); if (ps) for (const p of ps) prev7.add(p); }
-      let newUsers = 0, retained = 0, resurrected = 0, dormant = 0;
-      if (cur) for (const p of cur) { if (firstEp.get(p) === ep) newUsers++; else if (prev7.has(p)) retained++; else resurrected++; }
-      for (const p of prev7) if (!cur?.has(p)) dormant++;
-      lifecycle.push({ day: epToIso(ep), newUsers, retained, resurrected, dormant });
+      const ep = todayEp - i, cur = byEp.get(ep);
+      let newUsers = 0, retained = 0, resurrected = 0;
+      if (cur) for (const p of cur) { if (firstEp.get(p) === ep) newUsers++; else if (prev7Cnt.has(p)) retained++; else resurrected++; }
+      lifecycle.push({ day: epToIso(ep), newUsers, retained, resurrected, dormant: Math.max(0, prev7Cnt.size - retained) });
+      const drop = byEp.get(ep - 7); if (drop) for (const p of drop) { const c = prev7Cnt.get(p); if (c <= 1) prev7Cnt.delete(p); else prev7Cnt.set(p, c - 1); }
+      if (cur) for (const p of cur) prev7Cnt.set(p, (prev7Cnt.get(p) || 0) + 1);
     }
     return { ok: true, available: true, version: CFG.version, projectId, unit, offsets, stickiness: { dau, wau, mau, dauMauPct: mau > 0 ? Number(((dau / mau) * 100).toFixed(1)) : 0, wauMauPct: mau > 0 ? Number(((wau / mau) * 100).toFixed(1)) : 0 }, matrix, lifecycle };
   });
@@ -348,15 +353,31 @@ export async function detectAnomalies(env, opts = {}) {
   if (!env?.TELEMETRY_DB) return { ok: true, available: false, anomalies: [] };
   const db = env.TELEMETRY_DB, projectId = String(opts.projectId || "*").trim() || "*", win = ["today", "d7", "d30"].includes(opts.win) ? opts.win : "d7";
   return swrRun(db, `anom:${projectId}:${win}`, opts, async () => {
-    const idCol = (await detectV9Schema(db)) ? "person_id" : "visitor_hash", span = winDays(win) * 86400, nowSec = Math.floor(Date.now() / 1000), curS = nowSec - span, prevS = curS - span, pF = projectId !== "*" ? "AND project_id = ?" : "", pA = projectId !== "*" ? [projectId] : [];
-    const qSum = (a, b) => db.prepare(`SELECT COUNT(DISTINCT ${idCol}) AS uv, COUNT(DISTINCT session_id) AS sessions, SUM(CASE WHEN event='pageview' THEN 1 ELSE 0 END) AS pageviews, SUM(CASE WHEN event NOT IN ('pageview','leave','$identify') THEN 1 ELSE 0 END) AS custom_events, AVG(CASE WHEN event='leave' AND duration_ms>0 THEN duration_ms END) AS avg_dur_ms FROM telemetry_events WHERE ts >= ? AND ts < ? ${pF}`).bind(a, b, ...pA).first();
-    const qProj = (a, b) => db.prepare(`SELECT project_id, COUNT(DISTINCT ${idCol}) AS uv FROM telemetry_events WHERE ts >= ? AND ts < ? ${pF} GROUP BY project_id`).bind(a, b, ...pA).all();
-    const [cR, pR, cP, pP] = await Promise.all([qSum(curS, nowSec), qSum(prevS, curS), qProj(curS, nowSec), qProj(prevS, curS)]);
+    const hasV9 = await detectV9Schema(db), days = winDays(win), pF = projectId !== "*" ? "AND project_id = ?" : "", pA = projectId !== "*" ? [projectId] : [];
+    let sumRows, projRows;
+    if (hasV9 && win !== "today") {
+      // Fast 2-query pre-aggregated telemetry_user_daily path (avoids 4 raw scans of telemetry_events)
+      const todayEp = Math.floor(Date.now() / 86400000), curDay = epToIso(todayEp - (days - 1)), prevDay = epToIso(todayEp - (days * 2 - 1));
+      const [sR, pR] = await Promise.all([
+        db.prepare(`SELECT CASE WHEN day >= ? THEN 1 ELSE 0 END AS is_cur, COUNT(DISTINCT person_id) AS uv, SUM(sessions) AS sessions, SUM(pageviews) AS pageviews, SUM(custom_events) AS custom_events, CASE WHEN SUM(sessions)>0 THEN SUM(duration_ms_sum)/SUM(sessions) ELSE 0 END AS avg_dur_ms FROM telemetry_user_daily WHERE day >= ? ${pF} GROUP BY is_cur`).bind(curDay, prevDay, ...pA).all(),
+        db.prepare(`SELECT CASE WHEN day >= ? THEN 1 ELSE 0 END AS is_cur, project_id, COUNT(DISTINCT person_id) AS uv FROM telemetry_user_daily WHERE day >= ? ${pF} GROUP BY is_cur, project_id`).bind(curDay, prevDay, ...pA).all(),
+      ]);
+      sumRows = sR?.results || []; projRows = pR?.results || [];
+    } else {
+      const idCol = hasV9 ? "person_id" : "visitor_hash", span = days * 86400, nowSec = Math.floor(Date.now() / 1000), curS = nowSec - span, prevS = curS - span;
+      const [sR, pR] = await Promise.all([
+        db.prepare(`SELECT CASE WHEN ts >= ? THEN 1 ELSE 0 END AS is_cur, COUNT(DISTINCT ${idCol}) AS uv, COUNT(DISTINCT session_id) AS sessions, SUM(CASE WHEN event='pageview' THEN 1 ELSE 0 END) AS pageviews, SUM(CASE WHEN event NOT IN ('pageview','leave','$identify') THEN 1 ELSE 0 END) AS custom_events, AVG(CASE WHEN event='leave' AND duration_ms>0 THEN duration_ms END) AS avg_dur_ms FROM telemetry_events WHERE ts >= ? AND ts < ? ${pF} GROUP BY is_cur`).bind(curS, prevS, nowSec, ...pA).all(),
+        db.prepare(`SELECT CASE WHEN ts >= ? THEN 1 ELSE 0 END AS is_cur, project_id, COUNT(DISTINCT ${idCol}) AS uv FROM telemetry_events WHERE ts >= ? AND ts < ? ${pF} GROUP BY is_cur, project_id`).bind(curS, prevS, nowSec, ...pA).all(),
+      ]);
+      sumRows = sR?.results || []; projRows = pR?.results || [];
+    }
     const toO = (r) => ({ uv: +r?.uv || 0, sessions: +r?.sessions || 0, pageviews: +r?.pageviews || 0, customEvents: +r?.custom_events || 0, avgDurationSec: r?.avg_dur_ms ? Math.round(+r.avg_dur_ms / 1000) : 0 });
-    const current = toO(cR), previous = toO(pR), pct = (c, p) => p > 0 ? Number((((c - p) / p) * 100).toFixed(1)) : (c > 0 ? 100 : 0), anomalies = [];
+    const current = toO(sumRows.find((r) => +r.is_cur === 1)), previous = toO(sumRows.find((r) => +r.is_cur === 0));
+    const pct = (c, p) => p > 0 ? Number((((c - p) / p) * 100).toFixed(1)) : (c > 0 ? 100 : 0), anomalies = [];
     const pushA = (scope, metric, label, c, p, extra = {}) => { const d = pct(c, p); if (Math.max(c, p) >= 10 && Math.abs(d) >= 25) anomalies.push({ scope, metric, label, current: c, previous: p, deltaPct: d, severity: Math.abs(d) >= 50 ? "high" : "medium", direction: d > 0 ? "spike" : "drop", ...extra }); };
     [["uv", "独立用户 UV"], ["pageviews", "页面浏览 PV"], ["customEvents", "转化事件"], ["avgDurationSec", "平均停留"]].forEach(([m, l]) => pushA(projectId, m, l, current[m], previous[m]));
-    const cM = new Map((cP?.results || []).map((r) => [r.project_id, +r.uv || 0])), pM = new Map((pP?.results || []).map((r) => [r.project_id, +r.uv || 0]));
+    const cM = new Map(), pM = new Map();
+    for (const r of projRows) (+r.is_cur === 1 ? cM : pM).set(r.project_id, +r.uv || 0);
     for (const pid of new Set([...cM.keys(), ...pM.keys()])) { const nm = SITE_BY_ID[pid]?.name || pid; pushA(pid, "project_uv", `${nm} UV`, cM.get(pid) || 0, pM.get(pid) || 0, { projectName: nm }); }
     anomalies.sort((a, b) => Math.abs(b.deltaPct) - Math.abs(a.deltaPct));
     return { ok: true, available: true, projectId, win, current, previous, deltas: { uvPct: pct(current.uv, previous.uv), pageviewsPct: pct(current.pageviews, previous.pageviews), customEventsPct: pct(current.customEvents, previous.customEvents), avgDurationPct: pct(current.avgDurationSec, previous.avgDurationSec) }, anomalies: anomalies.slice(0, 15) };
