@@ -124,7 +124,7 @@ export default {
     if (normP === "/api/funnels/run" && request.method === "POST") return swrApi(async (meta) => runFunnelAnalysis(env, await readBody(request), auth, { ctx, meta }), "no-store");
     if (normP === "/api/cohorts/compare" && request.method === "POST") return swrApi(async (meta) => compareCohorts(env, await readBody(request), auth, { ctx, meta }), "no-store");
     if (normP === "/api/sql" && request.method === "POST") return swrApi(async (meta) => executeSafeAnalyticsSql(env, (await readBody(request))?.sql || "", auth, { ctx, meta }), "no-store");
-    if (normP === "/api/ai/analyze" && request.method === "POST") return apiJson(await runAiAnalysis(env, await readBody(request), auth, fetch));
+    if (normP === "/api/ai/analyze" && request.method === "POST") return apiJson(await runAiAnalysis(env, await readBody(request), auth, fetch, ctx));
     if (normP === "/api/ai/briefing" && request.method === "POST") return reqOps() || apiJson(await generateWeeklyBriefing(env, await readBody(request), fetch));
     if (normP === "/api/funnels.json" || normP === "/api/funnels") return request.method === "GET" ? swrApi((meta) => listFunnels(env, sp.get("id") || "", { ctx, meta })) : (reqOps() || apiJson(request.method === "DELETE" ? await deleteFunnel(env, sp.get("id") || "") : await saveFunnel(env, await readBody(request))));
     if (normP.startsWith("/api/funnels/") && request.method === "DELETE") return reqOps() || apiJson(await deleteFunnel(env, decodeURIComponent(normP.slice(13))));
@@ -133,7 +133,7 @@ export default {
       return reqOps() || apiJson(request.method === "DELETE" ? await deleteCohort(env, sp.get("id") || "") : await saveCohort(env, await readBody(request)));
     }
     if (normP.startsWith("/api/cohorts/") && request.method === "DELETE") return reqOps() || apiJson(await deleteCohort(env, decodeURIComponent(normP.slice(13))));
-    if (normP === "/mcp") return handleStatusMcp(request, env, auth, fetch);
+    if (normP === "/mcp") return handleStatusMcp(request, env, auth, fetch, ctx);
     if (normP.startsWith("/api/") && normP !== "/api/status.json") return apiJson({ ok: false, status: 404, error: "not_found" });
 
     // 5. Status Report & SSR Console HTML

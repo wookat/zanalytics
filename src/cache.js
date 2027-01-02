@@ -12,7 +12,7 @@ export function weakEtag(str) {
 }
 
 export class SWRStore {
-  constructor(max = 512) { this.max = max; this.map = new Map(); this.inflight = new Map(); }
+  constructor(max = 512) { this.max = max; this.map = new Map(); this.inflight = new Map(); this.refreshing = new Set(); }
   get(key) { const e = this.map.get(key); if (!e) return null; if (Date.now() > e.staleAt) { this.map.delete(key); return null; } return e; }
   set(key, value, freshMs = 15000, staleMs = 120000) {
     if (this.map.size >= this.max) this.map.delete(this.map.keys().next().value);
@@ -23,14 +23,16 @@ export class SWRStore {
   async wrap(key, freshMs, staleMs, loader, ctx = null) {
     const now = Date.now(), hit = this.get(key);
     if (hit && now <= hit.freshAt) return { value: hit.value, entry: hit, tier: "L1" };
-    if (hit) {
-      if (!this.inflight.has(key)) {
-        const bg = Promise.resolve().then(loader).then((v) => v != null ? this.set(key, v, freshMs, staleMs) : null).catch(() => null).finally(() => this.inflight.delete(key));
-        this.inflight.set(key, bg); if (ctx?.waitUntil) ctx.waitUntil(bg);
+    if (hit && ctx?.waitUntil) {
+      if (!this.refreshing.has(key)) {
+        this.refreshing.add(key);
+        ctx.waitUntil(Promise.resolve().then(loader).then((v) => v != null ? this.set(key, v, freshMs, staleMs) : null).catch(() => null).finally(() => this.refreshing.delete(key)));
       }
       return { value: hit.value, entry: hit, tier: "L1-stale" };
     }
-    if (this.inflight.has(key)) return { value: await this.inflight.get(key), entry: this.map.get(key), tier: "L1-coalesced" };
+    if (this.inflight.has(key)) {
+      try { return { value: await this.inflight.get(key), entry: this.map.get(key), tier: "L1-coalesced" }; } catch {}
+    }
     const p = Promise.resolve().then(loader).then((v) => v != null ? this.set(key, v, freshMs, staleMs) : v).finally(() => this.inflight.delete(key));
     this.inflight.set(key, p); return { value: await p, entry: this.map.get(key), tier: "MISS" };
   }

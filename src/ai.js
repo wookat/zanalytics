@@ -34,15 +34,15 @@ export const MCP_PROMPTS = [
   { name: "cohort_retention_compare", description: "Compare retention and engagement between two audience cohorts.", arguments: [{ name: "cohort_a", description: "First cohort ID", required: false }, { name: "cohort_b", description: "Second cohort ID", required: false }, { name: "project_id", description: "Project scope (* for all)", required: false }] },
 ];
 
-export async function executeMcpTool(tool, a = {}, env, auth, fetchImpl = fetch) {
+export async function executeMcpTool(tool, a = {}, env, auth, fetchImpl = fetch, ctx = null) {
   const win = ["today", "d7", "d30", "d90"].includes(a?.win) ? a.win : "d7", sw = ["today", "d7", "d30"].includes(a?.win) ? a.win : "d7";
   const w = (data, isError = data?.ok === false) => ({ data, isError });
   const handlers = {
-    get_telemetry_overview: async () => w(await queryTelemetryOverview(env, sw), false),
+    get_telemetry_overview: async () => w(await queryTelemetryOverview(env, sw, { ctx }), false),
     list_mainlines: async () => w({ version: CFG.version, mainlines: MAJOR_CATS.map((m) => ({ ...m, items: ALL_SITES.filter((x) => x.major === m.id).length, probes: CHECKS.filter((c) => c.group === m.id).length })), totalItems: ALL_SITES.length, totalProbes: CHECKS.length }, false),
-    get_global_status: async () => { const r = (await readCachedReport(env)).report || await runAllChecks(fetchImpl); return w({ version: r.version || CFG.version, checkedAt: r.checkedAt, ok: r.ok, passed: r.passed, total: r.total, p50Ms: r.p50Ms, p95Ms: r.p95Ms, failed: r.failed || [] }, false); },
-    get_traffic_overview: async () => { const tf = await loadTraffic(env, false, fetchImpl, false); if (!tf) return w({ error: "traffic_unavailable" }, true); const wd = tf.windows?.[sw]; return w({ win: sw, fetchedAt: tf.fetchedAt, zonesCovered: tf.zonesCovered, summary: wd?.summary, geoHuman: (wd?.geoHuman || []).slice(0, 10), topHosts: Object.entries(wd?.hosts || {}).map(([host, r]) => ({ host, humanVisits: r.hv || 0, totalReqs: r.tr || 0 })).sort((x, y) => y.humanVisits - x.humanVisits).slice(0, 15) }, false); },
-    get_project_analytics: async () => { const pid = String(a.project_id || "").trim(), item = SITE_BY_ID[pid]; if (!item) return w({ error: "project_not_found", project_id: pid }, true); const [edge, telemetry] = await Promise.all([loadProjectAnalytics(env, item, sw, false, fetchImpl, false), a.include_telemetry !== false ? queryProjectTelemetry(env, pid, sw) : null]); return w({ project: { id: item.id, name: item.name, major: item.major, url: item.url, worker: item.worker }, edge, telemetry }, false); },
+    get_global_status: async () => { const r = (await readCachedReport(env, ctx)).report || await runAllChecks(fetchImpl); return w({ version: r.version || CFG.version, checkedAt: r.checkedAt, ok: r.ok, passed: r.passed, total: r.total, p50Ms: r.p50Ms, p95Ms: r.p95Ms, failed: r.failed || [] }, false); },
+    get_traffic_overview: async () => { const tf = await loadTraffic(env, false, fetchImpl, false, ctx); if (!tf) return w({ error: "traffic_unavailable" }, true); const wd = tf.windows?.[sw]; return w({ win: sw, fetchedAt: tf.fetchedAt, zonesCovered: tf.zonesCovered, summary: wd?.summary, geoHuman: (wd?.geoHuman || []).slice(0, 10), topHosts: Object.entries(wd?.hosts || {}).map(([host, r]) => ({ host, humanVisits: r.hv || 0, totalReqs: r.tr || 0 })).sort((x, y) => y.humanVisits - x.humanVisits).slice(0, 15) }, false); },
+    get_project_analytics: async () => { const pid = String(a.project_id || "").trim(), item = SITE_BY_ID[pid]; if (!item) return w({ error: "project_not_found", project_id: pid }, true); const [edge, telemetry] = await Promise.all([loadProjectAnalytics(env, item, sw, false, fetchImpl, false, ctx), a.include_telemetry !== false ? queryProjectTelemetry(env, pid, sw, { ctx }) : null]); return w({ project: { id: item.id, name: item.name, major: item.major, url: item.url, worker: item.worker }, edge, telemetry }, false); },
     ping_registered_url: async () => {
       if (!auth?.canOps) return w({ error: "ops_permission_required" }, true);
       const reg = lookupAllowedPing(a.url); if (!reg) return w({ error: "url_not_registered" }, true);
@@ -51,20 +51,20 @@ export async function executeMcpTool(tool, a = {}, env, auth, fetchImpl = fetch)
       try { const r = await fetchImpl(reg.url, { method: reg.method, headers: { "user-agent": `ZalizeAnalyticsMcp/${CFG.version}` }, signal: AbortSignal.timeout(10000) }); try { await r.body?.cancel(); } catch {} return w({ ok: r.status >= 200 && r.status < 400, status: r.status, ms: Date.now() - t0, url: reg.url }, false); }
       catch (e) { return w({ ok: false, status: 0, ms: Date.now() - t0, error: String(e).slice(0, 80) }, true); }
     },
-    query_events: async () => w(await queryEventsExplorer(env, { projectId: a.project_id || "*", win, event: a.event || "", prop: a.prop || "", cohortId: a.cohort_id || "", limit: a.limit || 25 }, auth)),
-    run_funnel: async () => w(await runFunnelAnalysis(env, { projectId: a.project_id, win, windowSec: a.window_sec, breakdown: a.breakdown || "", cohortId: a.cohort_id || "", steps: a.steps }, auth)),
-    get_retention_and_lifecycle: async () => w(await queryRetentionAndLifecycle(env, { projectId: a.project_id || "*", unit: a.unit || "day", cohortId: a.cohort_id || "" })),
-    get_user_paths: async () => w(await queryUserPaths(env, { projectId: a.project_id, win: sw, direction: a.direction || "forward", anchor: a.anchor || "/", maxSteps: a.max_steps || 4 })),
-    query_cohorts: async () => { const pid = a.project_id || "*"; return a.rules ? w(await evaluateCohort(env, { id: "adhoc", name: "Ad-hoc", projectId: pid, rules: a.rules }, { projectId: pid }, auth)) : (a.cohort_id ? w(await evaluateCohort(env, a.cohort_id, { projectId: pid }, auth)) : w(await listCohorts(env, pid), false)); },
-    compare_cohorts: async () => w(await compareCohorts(env, { cohortA: a.cohort_a, cohortB: a.cohort_b, projectId: a.project_id || "*", win: sw }, auth)),
-    inspect_person: async () => w(a.person_id ? await inspectPersonTimeline(env, a.person_id, { limit: a.limit || 50 }, auth) : await listPersons(env, { projectId: a.project_id || "*", kind: a.kind || "all", q: a.q || "", cohortId: a.cohort_id || "", limit: a.limit || 25 }, auth)),
-    detect_anomalies: async () => w(await detectAnomalies(env, { projectId: a.project_id || "*", win: sw }), false),
-    query_analytics_sql: async () => w(await executeSafeAnalyticsSql(env, a.sql || "", auth)),
+    query_events: async () => w(await queryEventsExplorer(env, { projectId: a.project_id || "*", win, event: a.event || "", prop: a.prop || "", cohortId: a.cohort_id || "", limit: a.limit || 25, ctx }, auth)),
+    run_funnel: async () => w(await runFunnelAnalysis(env, { projectId: a.project_id, win, windowSec: a.window_sec, breakdown: a.breakdown || "", cohortId: a.cohort_id || "", steps: a.steps }, auth, { ctx })),
+    get_retention_and_lifecycle: async () => w(await queryRetentionAndLifecycle(env, { projectId: a.project_id || "*", unit: a.unit || "day", cohortId: a.cohort_id || "", ctx })),
+    get_user_paths: async () => w(await queryUserPaths(env, { projectId: a.project_id, win: sw, direction: a.direction || "forward", anchor: a.anchor || "/", maxSteps: a.max_steps || 4, ctx })),
+    query_cohorts: async () => { const pid = a.project_id || "*"; return a.rules ? w(await evaluateCohort(env, { id: "adhoc", name: "Ad-hoc", projectId: pid, rules: a.rules }, { projectId: pid, ctx }, auth)) : (a.cohort_id ? w(await evaluateCohort(env, a.cohort_id, { projectId: pid, ctx }, auth)) : w(await listCohorts(env, pid, { ctx }), false)); },
+    compare_cohorts: async () => w(await compareCohorts(env, { cohortA: a.cohort_a, cohortB: a.cohort_b, projectId: a.project_id || "*", win: sw }, auth, { ctx })),
+    inspect_person: async () => w(a.person_id ? await inspectPersonTimeline(env, a.person_id, { limit: a.limit || 50, ctx }, auth) : await listPersons(env, { projectId: a.project_id || "*", kind: a.kind || "all", q: a.q || "", cohortId: a.cohort_id || "", limit: a.limit || 25, ctx }, auth)),
+    detect_anomalies: async () => w(await detectAnomalies(env, { projectId: a.project_id || "*", win: sw, ctx }), false),
+    query_analytics_sql: async () => w(await executeSafeAnalyticsSql(env, a.sql || "", auth, { ctx })),
   };
   return handlers[tool] ? handlers[tool]() : null;
 }
 
-export async function handleStatusMcp(request, env, auth, fetchImpl = fetch) {
+export async function handleStatusMcp(request, env, auth, fetchImpl = fetch, ctx = null) {
   const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" };
   if (request.method !== "POST") return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "POST required" } }, { status: 405, headers });
   let msg; try { msg = await request.json(); } catch { return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, { status: 400, headers }); }
@@ -83,7 +83,7 @@ export async function handleStatusMcp(request, env, auth, fetchImpl = fetch) {
     return texts[pName] ? ok({ description: MCP_PROMPTS.find((p) => p.name === pName)?.description || pName, messages: [{ role: "user", content: { type: "text", text: texts[pName] } }] }) : err(-32602, `Unknown prompt: ${pName}`);
   }
   if (method !== "tools/call") return err(-32601, `Unknown method: ${method}`);
-  const res = await executeMcpTool(String(msg?.params?.name || ""), (msg?.params?.arguments && typeof msg.params.arguments === "object") ? msg.params.arguments : {}, env, auth, fetchImpl);
+  const res = await executeMcpTool(String(msg?.params?.name || ""), (msg?.params?.arguments && typeof msg.params.arguments === "object") ? msg.params.arguments : {}, env, auth, fetchImpl, ctx);
   return res ? ok({ content: [{ type: "text", text: JSON.stringify(res.data, null, 2) }], isError: Boolean(res.isError) }) : err(-32601, `Unknown tool: ${msg?.params?.name}`);
 }
 
@@ -107,7 +107,7 @@ export async function listInsights(env, limit = 20, opts = {}) {
   return value;
 }
 
-export async function runAiAnalysis(env, body = {}, auth = null, fetchImpl = fetch) {
+export async function runAiAnalysis(env, body = {}, auth = null, fetchImpl = fetch, ctx = null) {
   const rl = aiLimiter.check(auth?.email || auth?.mode || "anon"); if (!rl.allowed) return { ok: false, status: 429, error: "rate_limited", retryAfterSec: rl.retryAfterSec };
   const question = String(body?.question || "").trim().slice(0, 1200); if (!question) return { ok: false, status: 400, error: "question_required" };
   const projectId = String(body?.projectId || body?.project_id || "*").trim() || "*", win = ["today", "d7", "d30"].includes(body?.win) ? body.win : "d7", wantSave = Boolean(body?.save);
@@ -141,7 +141,7 @@ export async function runAiAnalysis(env, body = {}, auth = null, fetchImpl = fet
     for (const tc of calls) {
       if (usedCalls >= 8) break; usedCalls++;
       const tName = String(tc?.function?.name || ""); let tArgs = {}; try { tArgs = JSON.parse(tc?.function?.arguments || "{}"); } catch {}
-      const t0 = performance.now(), res = await executeMcpTool(tName, tArgs, env, auth, fetchImpl), payload = res ? res.data : { error: `unknown_tool:${tName}` };
+      const t0 = performance.now(), res = await executeMcpTool(tName, tArgs, env, auth, fetchImpl, ctx), payload = res ? res.data : { error: `unknown_tool:${tName}` };
       toolTrace.push({ tool: tName, args: tArgs, ms: Number((performance.now() - t0).toFixed(1)), preview: previewTool(payload) });
       messages.push({ role: "tool", tool_call_id: tc.id || `tc_${usedCalls}`, content: JSON.stringify(payload).slice(0, 6000) });
     }
