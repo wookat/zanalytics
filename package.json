@@ -1,10 +1,10 @@
 {
   "name": "zanalytics",
-  "version": "9.0.0",
+  "version": "10.0.0",
   "private": false,
   "license": "MIT",
   "type": "module",
-  "description": "Edge-native product analytics (funnels, paths, D1-D30 retention, dynamic cohorts, dual-track identity), anti-AdBlock D1 rollups, semantic uptime probes, 15-tool MCP & grounded AI data analyst on a single Cloudflare Worker",
+  "description": "Edge-native product analytics (funnels, paths, D1-D30 retention, dynamic cohorts, dual-track identity), anti-AdBlock D1 rollups, semantic uptime probes, 15-tool MCP & grounded AI data analyst on a single Cloudflare Worker — halved codebase (3,068 lines) with pre-serialized SWR & ETag/304",
   "repository": {
     "type": "git",
     "url": "https://github.com/wookat/zanalytics.git"

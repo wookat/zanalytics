@@ -1,4 +1,4 @@
-// zanalytics v9.0 — Reproducible Performance & Product Analytics Benchmark (50,000 real SQLite rows)
+// zanalytics v10.0 — Reproducible Performance & Product Analytics Benchmark (50,000 real SQLite rows)
 import { DatabaseSync } from "node:sqlite";
 import { performance } from "node:perf_hooks";
 import { existsSync, readFileSync } from "node:fs";
@@ -42,7 +42,6 @@ for (let i = 0; i < N; i++) {
     i % 3 === 0 ? "mobile" : "desktop", ev === "leave" ? (2000 + (i % 45) * 1000) : 0, nowSec - (i % (30 * 86400))
   );
 }
-// Populate rollup & v9 product analytics tables using the exact production migrations (0002 + 0003 backfill)
 db.exec(readFileSync(path.join(ROOT, "migrations/0002_rollups.sql"), "utf8"));
 db.exec(readFileSync(path.join(ROOT, "migrations/0003_product_analytics.sql"), "utf8"));
 db.exec("COMMIT");
@@ -70,158 +69,98 @@ const d1Adapter = {
 };
 
 const env = { TELEMETRY_DB: d1Adapter, REQUIRE_ACCESS: "0" };
+const measure = async (n, fn) => { const t0 = performance.now(); for (let i = 0; i < n; i++) await fn(i); return (performance.now() - t0) / n; };
 
 // Warm schema detection once
 await workerMod.queryTelemetryOverview(env, "d30", { bypassCache: true });
 
-// 1A. Cold rollup queryProjectTelemetry (d30, 50k rows, bypassCache=true)
+// 1. Project & Overview Telemetry (cold rollup vs hot L1)
 queryCount = 0;
-let t0 = performance.now();
-for (let i = 0; i < 10; i++) {
-  const res = await workerMod.queryProjectTelemetry(env, primaryProj, "d30", { bypassCache: true });
-  if (!res.ok || !res.hasData || res.engine !== "rollup") throw new Error("expected rollup result");
-}
-const projColdMs = (performance.now() - t0) / 10;
+const projColdMs = await measure(10, async () => { const r = await workerMod.queryProjectTelemetry(env, primaryProj, "d30", { bypassCache: true }); if (!r.ok || r.engine !== "rollup") throw new Error("proj rollup"); });
 const projColdQ = queryCount / 10;
+await workerMod.queryProjectTelemetry(env, primaryProj, "d30");
+const projHotMs = await measure(2000, () => workerMod.queryProjectTelemetry(env, primaryProj, "d30"));
 
-// 1B. Hot L1 SWR cache hit queryProjectTelemetry (1,000 requests!)
-await workerMod.queryProjectTelemetry(env, primaryProj, "d30"); // prime L1
 queryCount = 0;
-t0 = performance.now();
-for (let i = 0; i < 1000; i++) {
-  const res = await workerMod.queryProjectTelemetry(env, primaryProj, "d30");
-  if (!res.ok) throw new Error("hot fail");
-}
-const projHotMs = (performance.now() - t0) / 1000;
-
-// 2A. Cold rollup queryTelemetryOverview (d30, 50k rows, bypassCache=true)
-queryCount = 0;
-t0 = performance.now();
-for (let i = 0; i < 10; i++) {
-  const res = await workerMod.queryTelemetryOverview(env, "d30", { bypassCache: true });
-  if (!res.ok || !res.hasData || res.engine !== "rollup") throw new Error("expected overview rollup");
-}
-const ovColdMs = (performance.now() - t0) / 10;
+const ovColdMs = await measure(10, async () => { const r = await workerMod.queryTelemetryOverview(env, "d30", { bypassCache: true }); if (!r.ok || r.engine !== "rollup") throw new Error("ov rollup"); });
 const ovColdQ = queryCount / 10;
+await workerMod.queryTelemetryOverview(env, "d30");
+const ovHotMs = await measure(2000, () => workerMod.queryTelemetryOverview(env, "d30"));
 
-// 2B. Hot L1 SWR cache hit queryTelemetryOverview (1,000 requests!)
-await workerMod.queryTelemetryOverview(env, "d30"); // prime L1
-queryCount = 0;
-t0 = performance.now();
-for (let i = 0; i < 1000; i++) {
-  const res = await workerMod.queryTelemetryOverview(env, "d30");
-  if (!res.ok) throw new Error("hot ov fail");
-}
-const ovHotMs = (performance.now() - t0) / 1000;
+// 2. v10 Product Analytics Engines (cold vs L1 SWR hot): Retention, 3-Step Funnel, Cohort Eval, Events, Anomalies
+const retColdMs = await measure(5, async () => { const r = await workerMod.queryRetentionAndLifecycle(env, primaryProj, "day", "", { bypassCache: true }); if (!r.ok || !r.available) throw new Error("ret"); });
+await workerMod.queryRetentionAndLifecycle(env, primaryProj, "day", "");
+const retHotMs = await measure(2000, () => workerMod.queryRetentionAndLifecycle(env, primaryProj, "day", ""));
 
-// 3A. Visitor hash micro-benchmark: v7.2 uncached subtle.digest vs v8.0 cached CryptoKey + 4096 LRU (2,000 calls, 50 active visitors)
-const enc = new TextEncoder();
-const nowDate = new Date();
-const ym = nowDate.toISOString().slice(0, 7);
-t0 = performance.now();
+const funnelSpec = { projectId: primaryProj, win: "d30", steps: [{ label: "Home", event: "pageview", pathPrefix: "/" }, { label: "CTA", event: "cta_click" }, { label: "Leave", event: "leave" }] };
+const funColdMs = await measure(5, async () => { const f = await workerMod.runFunnelAnalysis(env, funnelSpec, null, { bypassCache: true }); if (!f.ok) throw new Error("funnel"); });
+await workerMod.runFunnelAnalysis(env, funnelSpec);
+const funHotMs = await measure(2000, () => workerMod.runFunnelAnalysis(env, funnelSpec));
+
+const cohColdMs = await measure(5, async () => { const c = await workerMod.evaluateCohort(env, "returning-power", { projectId: primaryProj, bypassCache: true }); if (!c.ok) throw new Error("cohort"); });
+await workerMod.evaluateCohort(env, "returning-power", { projectId: primaryProj });
+const cohHotMs = await measure(2000, () => workerMod.evaluateCohort(env, "returning-power", { projectId: primaryProj }));
+
+const evColdMs = await measure(5, () => workerMod.queryEventsExplorer(env, { projectId: primaryProj, win: "d30", bypassCache: true }));
+await workerMod.queryEventsExplorer(env, { projectId: primaryProj, win: "d30" });
+const evHotMs = await measure(2000, () => workerMod.queryEventsExplorer(env, { projectId: primaryProj, win: "d30" }));
+
+const anomColdMs = await measure(5, () => workerMod.detectAnomalies(env, { projectId: primaryProj, win: "d7", bypassCache: true }));
+await workerMod.detectAnomalies(env, { projectId: primaryProj, win: "d7" });
+const anomHotMs = await measure(2000, () => workerMod.detectAnomalies(env, { projectId: primaryProj, win: "d7" }));
+
+// 3. End-to-End HTTP Pre-Serialized L1 SWR + Weak ETag 304 on /api/retention.json
+const retReqUrl = `${dashOrigin}/api/retention.json?id=${encodeURIComponent(primaryProj)}&unit=day`;
+const rHttpWarm = await workerMod.default.fetch(new Request(retReqUrl), env);
+const retEtag = rHttpWarm.headers.get("etag");
+const httpRetWarmMs = await measure(500, async () => { const r = await workerMod.default.fetch(new Request(retReqUrl), env); await r.text(); });
+const httpRet304Ms = await measure(1000, async () => { const r = await workerMod.default.fetch(new Request(retReqUrl, { headers: { "if-none-match": retEtag } }), env); if (r.status !== 304) throw new Error("304"); });
+
+// 4. Visitor Hash LRU & 200-Event Ingest
+const enc = new TextEncoder(), nowDate = new Date(), ym = nowDate.toISOString().slice(0, 7);
+const t0h = performance.now();
 for (let i = 0; i < 2000; i++) {
   const buf = await crypto.subtle.digest("SHA-256", enc.encode(`${ym}:bench_secret:${primaryProj}:203.0.113.${i % 50}:Mozilla/5.0 Chrome/134`));
   Array.from(new Uint8Array(buf).slice(0, 8)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-const hashUncachedMs = performance.now() - t0;
+const hashUncachedMs = performance.now() - t0h;
+const ingestEnv = { TELEMETRY_DB: { prepare: () => ({ bind: (...a) => ({ _a: a, first: async () => null, all: async () => ({ results: [] }) }) }), batch: async () => [] }, EMERGENCY_TOKEN: "bench_secret_0123456789abcdef" };
+const t0hc = performance.now();
+for (let i = 0; i < 2000; i++) await workerMod.computeVisitorHash(ingestEnv, primaryProj, "203.0.113." + (i % 50), "Mozilla/5.0 Chrome/134", nowDate);
+const hashCachedMs = performance.now() - t0hc;
 
-const ingestEnv = { TELEMETRY_DB: { prepare: () => ({ bind: (...a) => ({ _a: a, first: async () => null }) }), batch: async () => [] }, EMERGENCY_TOKEN: "bench_secret_0123456789abcdef" };
-t0 = performance.now();
-for (let i = 0; i < 2000; i++) {
-  await workerMod.computeVisitorHash(ingestEnv, primaryProj, "203.0.113." + (i % 50), "Mozilla/5.0 Chrome/134", nowDate);
-}
-const hashCachedMs = performance.now() - t0;
-
-// 3B. End-to-end ingest 200 beacon events (cached CryptoKey + visitor LRU)
-t0 = performance.now();
+const t0i = performance.now();
 for (let i = 0; i < 200; i++) {
-  const req = new Request(`${primaryOrigin}/z/e`, {
-    method: "POST",
-    headers: { origin: primaryOrigin, "user-agent": "Mozilla/5.0 Chrome/134", "cf-connecting-ip": "203.0.113." + (i % 20), "cf-ipcountry": "SG", "content-type": "text/plain" },
-    body: JSON.stringify({ project: primaryProj, event: "pageview", path: "/" }),
-  });
-  const r = await workerMod.ingestTelemetryEvents(req, ingestEnv, { waitUntil: () => {} });
-  if (r.status !== 204) throw new Error("ingest failed " + r.status);
+  const req = new Request(`${primaryOrigin}/z/e`, { method: "POST", headers: { origin: primaryOrigin, "user-agent": "Mozilla/5.0 Chrome/134", "cf-connecting-ip": "203.0.113." + (i % 20), "cf-ipcountry": "SG", "content-type": "text/plain" }, body: JSON.stringify({ project: primaryProj, event: "pageview", path: "/" }) });
+  if ((await workerMod.ingestTelemetryEvents(req, ingestEnv, { waitUntil: () => {} })).status !== 204) throw new Error("ingest");
 }
-const ingestTotalMs = performance.now() - t0;
-const ingestOpsSec = Math.round(200 / (ingestTotalMs / 1000));
+const ingestTotalMs = performance.now() - t0i;
 
-// 4. Dashboard SSR HTML render (warm L1 KV cache) + ETag 304 check
-const kvMap = new Map([["probe:v31:last_report", JSON.stringify({ version: "8.0", checkedAt: new Date().toISOString(), utcDate: "2026-12-31", dayIndex: 1, total: 1, passed: 1, failedCount: 0, avgMs: 40, p50Ms: 40, p95Ms: 40, maxMs: 40, ok: true, failed: [], results: [{ id: "root", group: "infra_core", label: "Root", url: `${primaryOrigin}/`, tier: "root", ok: true, status: 200, ms: 40 }] })]]);
+// 5. Pre-Compiled Split-Cache SSR HTML Render & Static Asset 304
+const kvMap = new Map([["probe:v31:last_report", JSON.stringify({ version: "10.0", checkedAt: new Date().toISOString(), utcDate: "2027-01-02", dayIndex: 1, total: 1, passed: 1, failedCount: 0, avgMs: 40, p50Ms: 40, p95Ms: 40, maxMs: 40, ok: true, failed: [], results: [{ id: "root", group: "infra_core", label: "Root", url: `${primaryOrigin}/`, tier: "root", ok: true, status: 200, ms: 40 }] })]]);
 let kvGets = 0;
 const ssrEnv = { REQUIRE_ACCESS: "0", STATE: { get: async (k) => { kvGets++; return kvMap.get(k) ?? null; }, put: async (k, v) => kvMap.set(k, v) }, TELEMETRY_DB: d1Adapter };
-await workerMod.default.fetch(new Request(`${dashOrigin}/`), ssrEnv); // prime L1 KV cache
+await workerMod.default.fetch(new Request(`${dashOrigin}/`), ssrEnv);
 kvGets = 0;
-t0 = performance.now();
 let htmlBytes = 0;
-for (let i = 0; i < 100; i++) {
-  const r = await workerMod.default.fetch(new Request(`${dashOrigin}/`), ssrEnv);
-  htmlBytes = Buffer.byteLength(await r.text(), "utf8");
-}
-const ssrMs = (performance.now() - t0) / 100;
+const ssrMs = await measure(200, async () => { const r = await workerMod.default.fetch(new Request(`${dashOrigin}/`), ssrEnv); htmlBytes = Buffer.byteLength(await r.text(), "utf8"); });
+const rAsset1 = await workerMod.default.fetch(new Request(`${dashOrigin}/assets/app.js?v=100`), ssrEnv);
+const rAsset304 = await workerMod.default.fetch(new Request(`${dashOrigin}/assets/app.js?v=100`, { headers: { "if-none-match": rAsset1.headers.get("etag") } }), ssrEnv);
 
-const rAsset1 = await workerMod.default.fetch(new Request(`${dashOrigin}/assets/app.js?v=90`), ssrEnv);
-const etag = rAsset1.headers.get("etag");
-const rAsset304 = await workerMod.default.fetch(new Request(`${dashOrigin}/assets/app.js?v=90`, { headers: { "if-none-match": etag } }), ssrEnv);
-
-// 5. v9.0 Product Analytics benchmarks on 50,000 rows: Retention (cold & L1 hot), 3-Step Funnel, and Cohort Evaluation
-t0 = performance.now();
-for (let i = 0; i < 5; i++) {
-  const r = await workerMod.queryRetentionAndLifecycle(env, primaryProj, "day", "", { bypassCache: true });
-  if (!r.ok || !r.available) throw new Error("retention bench failed");
-}
-const retColdMs = (performance.now() - t0) / 5;
-
-await workerMod.queryRetentionAndLifecycle(env, primaryProj, "day", "");
-t0 = performance.now();
-for (let i = 0; i < 1000; i++) {
-  const r = await workerMod.queryRetentionAndLifecycle(env, primaryProj, "day", "");
-  if (!r.ok) throw new Error("retention hot fail");
-}
-const retHotMs = (performance.now() - t0) / 1000;
-
-t0 = performance.now();
-for (let i = 0; i < 5; i++) {
-  const f = await workerMod.runFunnelAnalysis(env, {
-    projectId: primaryProj, win: "d30",
-    steps: [{ label: "Home", event: "pageview", pathPrefix: "/" }, { label: "CTA", event: "cta_click" }, { label: "Leave", event: "leave" }],
-  });
-  if (!f.ok) throw new Error("funnel bench failed");
-}
-const funnelMs = (performance.now() - t0) / 5;
-
-t0 = performance.now();
-for (let i = 0; i < 5; i++) {
-  const c = await workerMod.evaluateCohort(env, "returning-power", primaryProj);
-  if (!c.ok) throw new Error("cohort bench failed: " + JSON.stringify(c));
-}
-const cohortMs = (performance.now() - t0) / 5;
-
-const baseline = { projMs: 30.33, ovMs: 147.3, ingestOps: 4526, ssrMs: 0.45, ssrBytes: 67339, ssrKv: 3 };
-const out = {
-  version: "9.0",
+const fmtX = (a, b) => Math.round(a / Math.max(0.0001, b)).toLocaleString("en-US") + "x";
+console.log(JSON.stringify({
+  version: "10.0",
   rowsInSqlite: N,
-  queryProjectTelemetry_d30_coldRollup_ms: Number(projColdMs.toFixed(2)),
-  queryProjectTelemetry_d30_coldQueries: projColdQ,
-  queryProjectTelemetry_d30_hotL1_ms: Number(projHotMs.toFixed(4)),
-  queryProjectTelemetry_hotSpeedup: Math.round(baseline.projMs / Math.max(0.0001, projHotMs)) + "x",
-  queryTelemetryOverview_d30_coldRollup_ms: Number(ovColdMs.toFixed(2)),
-  queryTelemetryOverview_d30_coldQueries: ovColdQ,
-  queryTelemetryOverview_d30_coldSpeedup: (baseline.ovMs / Math.max(0.01, ovColdMs)).toFixed(1) + "x",
-  queryTelemetryOverview_d30_hotL1_ms: Number(ovHotMs.toFixed(4)),
-  queryTelemetryOverview_hotSpeedup: Math.round(baseline.ovMs / Math.max(0.0001, ovHotMs)) + "x",
-  v9_retention_d30_cold_ms: Number(retColdMs.toFixed(2)),
-  v9_retention_d30_hotL1_ms: Number(retHotMs.toFixed(4)),
-  v9_funnel_3step_d30_ms: Number(funnelMs.toFixed(2)),
-  v9_cohort_eval_ms: Number(cohortMs.toFixed(2)),
-  visitorHash_2000_uncached_ms: Number(hashUncachedMs.toFixed(2)),
-  visitorHash_2000_cachedLRU_ms: Number(hashCachedMs.toFixed(2)),
-  visitorHash_speedup: Math.round(hashUncachedMs / Math.max(0.01, hashCachedMs)) + "x",
-  ingest_200_events_ms: Number(ingestTotalMs.toFixed(2)),
-  ingest_ops_per_sec: ingestOpsSec,
-  ssr_html_render_ms: Number(ssrMs.toFixed(3)),
-  ssr_html_bytes: htmlBytes,
-  ssr_kv_gets_per_req_warm: kvGets / 100,
+  projectTelemetry_d30: { coldRollup_ms: +projColdMs.toFixed(2), coldQueries: projColdQ, hotL1_ms: +projHotMs.toFixed(4), vsV7Baseline_30ms: fmtX(30.33, projHotMs) },
+  telemetryOverview_d30: { coldRollup_ms: +ovColdMs.toFixed(2), coldQueries: ovColdQ, hotL1_ms: +ovHotMs.toFixed(4), vsV7Baseline_147ms: fmtX(147.3, ovHotMs) },
+  retention_d30: { cold_ms: +retColdMs.toFixed(2), hotL1_ms: +retHotMs.toFixed(4), speedup: fmtX(retColdMs, retHotMs) },
+  funnel_3step_d30: { cold_ms: +funColdMs.toFixed(2), hotL1_ms: +funHotMs.toFixed(4), speedup: fmtX(funColdMs, funHotMs) },
+  cohort_eval: { cold_ms: +cohColdMs.toFixed(2), hotL1_ms: +cohHotMs.toFixed(4), speedup: fmtX(cohColdMs, cohHotMs) },
+  events_explorer_d30: { cold_ms: +evColdMs.toFixed(2), hotL1_ms: +evHotMs.toFixed(4), speedup: fmtX(evColdMs, evHotMs) },
+  anomalies_d7: { cold_ms: +anomColdMs.toFixed(2), hotL1_ms: +anomHotMs.toFixed(4), speedup: fmtX(anomColdMs, anomHotMs) },
+  http_retention_e2e: { warmPreSerialized_ms: +httpRetWarmMs.toFixed(4), http304_ms: +httpRet304Ms.toFixed(4), speedupVsCold: fmtX(retColdMs, httpRet304Ms) },
+  visitorHash_2000: { uncached_ms: +hashUncachedMs.toFixed(2), cachedLRU_ms: +hashCachedMs.toFixed(2), speedup: Math.round(hashUncachedMs / Math.max(0.01, hashCachedMs)) + "x" },
+  ingest_200_events: { total_ms: +ingestTotalMs.toFixed(2), ops_per_sec: Math.round(200 / (ingestTotalMs / 1000)) },
+  ssr_html_splitCache: { render_ms: +ssrMs.toFixed(4), html_bytes: htmlBytes, kv_gets_warm: kvGets / 200 },
   asset_etag_304_status: rAsset304.status,
-};
-console.log(JSON.stringify(out, null, 2));
+}, null, 2));

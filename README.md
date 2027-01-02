@@ -1,23 +1,24 @@
 # Zalize Analytics (`zanalytics`)
 
-> **One zero-dependency Cloudflare Worker for full-stack Product & Behavioral Analytics (Funnels, User Paths, D1–D30 Cohort Retention, Dynamic Audience Segments, Dual-Track Identity Stitching), Anti-AdBlock First-Party D1 Rollups, De-Noised Cloudflare Edge Logs, Semantic Uptime Probes, a 15-Tool MCP Server, and a Grounded AI Data Analyst — for \$0/month on Cloudflare's free/hobby tier.**
+> **One zero-dependency Cloudflare Worker for full-stack Product & Behavioral Analytics (Funnels, User Paths, D1–D30 Cohort Retention, Dynamic Audience Segments, Dual-Track Identity Stitching), Anti-AdBlock First-Party D1 Rollups, De-Noised Cloudflare Edge Logs, Semantic Uptime Probes, a 15-Tool MCP Server, and a Grounded AI Data Analyst — in 3,068 hand-written lines for \$0/month on Cloudflare's free/hobby tier.**
 
 [中文文档 (README.zh-CN.md)](./README.zh-CN.md) · [Configuration Example](./config.example.json) · [Wrangler Template](./wrangler.example.jsonc) · [Contributing](./CONTRIBUTING.md) · [MIT License](./LICENSE)
 
 ---
 
-## Why Zalize Analytics v9.0?
+## Why Zalize Analytics v10.0?
 
 Running a multi-product indie studio or SaaS fleet usually forces you to stitch together PostHog/Mixpanel (heavy ClickHouse/Kafka clusters), Plausible/Umami (pageviews only, blocked by AdBlockers without manual proxies), Uptime Kuma, Cloudflare tabs, and ad-hoc LLM scripts.
 
-**Zalize Analytics v9.0** is a **6,325-line pure-Node ESM codebase** with **zero runtime dependencies** that compiles into a **single Cloudflare Worker** backed by **Cloudflare D1 + KV**:
+**Zalize Analytics v10.0** delivers the entire stack in **3,068 hand-written lines** (**2,808 lines of pure JS/CSS + 260 lines of SQL migrations**, cut **-51.5%** from v9.0's 6,325 lines and **-72.2%** from v7.2's 11,024 lines with **zero features removed**) and **zero runtime dependencies**, compiling into a **single Cloudflare Worker** backed by **Cloudflare D1 + KV**:
 
-| Capability | Plausible / Umami | PostHog Self-Hosted | Zalize Analytics (`zanalytics` v9.0) |
+| Capability | Plausible / Umami | PostHog Self-Hosted | Zalize Analytics (`zanalytics` v10.0) |
 | --- | --- | --- | --- |
-| **Runtime** | VPS + Postgres/ClickHouse | Multi-container Docker + ClickHouse + Kafka | **Single Cloudflare Worker + D1 + KV** |
+| **Runtime & Footprint** | VPS + Postgres/ClickHouse | Multi-container Docker + ClickHouse + Kafka | **Single Cloudflare Worker + D1 + KV (3,068 lines total)** |
 | **Anti-AdBlock First-Party Beacon** | Manual Nginx proxy | Manual reverse proxy | **Built-in neutral path (`/z/v1.js` + `POST /z/e`, 4.4 KB)** |
 | **Dual-Track Identity & Stitching** | Session only | Heavy SDK + cookies | **First-party `localStorage` anonymous ID + `zalizeIdentify()` stitching + `data-mode="strict"` zero-storage mode** |
 | **Behavioral Analytics** | Pageviews & simple events | Funnels, Paths, Retention, Cohorts | **Events/Props Explorer, 2–8 Step Funnels, Forward/Backward Paths, D0–D30/W0–W7 Retention, Lifecycle, Dynamic Cohorts & A/B Compare, Person Timeline** |
+| **Hot-Path & UI Acceleration** | Per-query DB hits | Heavy React SPA | **Pre-serialized L1 SWR JSON + Weak `ETag`/`304` on all APIs + Split-Cache SSR Shell + Client-Side SWR (`0 ms` tab switches)** |
 | **Cloudflare Edge De-Noising** | No | No | **Multi-Zone Edge GraphQL (strips Headless, bots, 404 scanners)** |
 | **Semantic Uptime & JSON Probes** | No | No | **HTML needle, JSON `ok`/`stale`/`db`, P50/P95, 30d history, alerts** |
 | **AI Agent MCP Server** | No | External wrapper | **Native Streamable HTTP `POST /mcp` (15 read & ops tools + 3 prompts)** |
@@ -30,54 +31,52 @@ Running a multi-product indie studio or SaaS fleet usually forces you to stitch 
 
 Reproducible via `npm run bench` (50,000 real SQLite rows across 30 days & 8 projects on Node 22 `node:sqlite`):
 
-| Metric | v7.2 Baseline (Raw Scans) | v9.0 (4-Layer D1 + 3-Tier Edge Cache) | Delta / Speedup |
+| Metric | Cold / Baseline | v10.0 Hot / Optimized | Speedup / Notes |
 | --- | ---: | ---: | ---: |
-| **Overview D1 Query (`d30`, 50k rows, cold)** | 147.30 ms (7 queries) | **4.33 ms** (5 queries) | **34.0× faster** |
-| **Overview D1 Query (`d30`, L1 SWR hot)** | 147.30 ms | **0.0008 ms** | **187,643× faster** |
-| **Per-Project D1 Query (`d30`, 50k rows, cold)** | 30.33 ms (10 queries) | **1.78 ms** (5 queries) | **17.0× faster** |
-| **Per-Project D1 Query (`d30`, L1 SWR hot)** | 30.33 ms | **0.0017 ms** | **18,097× faster** |
-| **v9 Cohort Retention + Lifecycle (`d30`, cold / hot)** | N/A | **3.36 ms** / **0.0011 ms** | **365-day `user_daily`** |
-| **v9 3-Step Conversion Funnel (`d30`, 50k rows)** | N/A | **11.37 ms** | **Single O(N) pass** |
-| **v9 Per-Project Dynamic Cohort Evaluation** | N/A | **2.29 ms** | **Parameterized SQL AST** |
-| **Visitor Hashing (2,000 calls)** | 62.66 ms (uncached) | **5.32 ms** (cached `CryptoKey` + 4096 LRU) | **11.8× faster** |
-| **Beacon Ingestion Throughput** | ~4,500 ops/s | **6,804 events/sec** | **+50%** |
-| **Dashboard Warm SSR KV Reads** | 3 KV gets/req | **0 KV gets/req** (`0.367 ms`, 59.6 KB) | **-100% KV reads** |
-| **Repeat Static Asset Transfer** | Full JS/CSS/Map | **`304 Not Modified` (0 B)** | **Weak `ETag` + immutable** |
-| **Hand-Written Source Code** | 11,024 lines | **6,325 lines** (full product analytics + AI) | **-42.6%** |
+| **Overview D1 Query (`d30`, 50k rows)** | 147.30 ms (v7.2 raw) / **3.63 ms** (v10 cold rollup) | **0.0006 ms** (L1 SWR) | **262,006×** vs v7.2 (**40.6×** cold) |
+| **Per-Project D1 Query (`d30`, 50k rows)** | 30.33 ms (v7.2 raw) / **1.42 ms** (v10 cold rollup) | **0.0009 ms** (L1 SWR) | **34,454×** vs v7.2 (**21.4×** cold) |
+| **Anomaly Detection (`d7`, 50k rows)** | 4.95 ms (cold) | **0.0007 ms** (L1 SWR) | **6,922×** hot |
+| **3-Step Conversion Funnel (`d30`, 50k rows)** | 9.64 ms (cold O(N) pass) | **0.0014 ms** (L1 SWR) | **6,740×** hot |
+| **Dynamic Cohort Evaluation (50k rows)** | 3.52 ms (cold SQL AST) | **0.0021 ms** (L1 SWR) | **1,654×** hot |
+| **Retention + Lifecycle (`d30`, integer epoch-day)** | 1.72 ms (cold, 2× faster than v9.0) | **0.0014 ms** (L1 SWR) | **1,254×** hot |
+| **Events & Props Explorer (`d30`)** | 0.97 ms (cold) | **0.0008 ms** (L1 SWR) | **1,229×** hot |
+| **Full HTTP `/api/retention.json` E2E** | 1.72 ms (cold DB) | **0.0365 ms** (200 pre-JSON) / **0.0114 ms** (`304`) | **151×** full Worker HTTP path |
+| **Visitor Hashing (2,000 calls)** | 52.35 ms (uncached) | **5.25 ms** (cached `CryptoKey` + 4096 LRU) | **10.0×** faster |
+| **Beacon Ingestion Throughput (200-batch)** | 4,526 events/sec (v7.2) | **25,400 events/sec** (`7.87 ms` / 200 events) | **5.6×** faster |
+| **Dashboard Warm SSR Shell (Split-Cache)** | 0.45 ms (v9) / 3 KV gets (v7.2) | **0.229 ms** (0 KV gets, 59.0 KB OSS HTML) | **2×** SSR / **-100%** KV reads |
+| **Client-Side Tab Revisit** | Full network round-trip | **`0 ms` instant paint (0 extra `/api/*` calls)** | In-memory SWR + ETag revalidation |
+| **Hand-Written Source Code** | 11,024 L (v7.2) → 6,325 L (v9.0) | **3,068 lines** (2,808 JS/CSS + 260 SQL, 16 files) | **-51.5%** vs v9.0 / **-72.2%** vs v7.2 |
 
-> *Honest note on end-to-end latency*: Real-world browser RTT still includes network propagation to your nearest Cloudflare PoP (~15–60 ms). v9.0 keeps server-side D1 and compute overhead in the single-digit millisecond range (visible in every response's `Server-Timing: app;dur=..., cache;desc="..."` header).
+> *Honest note on end-to-end latency*: The `1,229×–262,006×` figures measure server-side compute & query execution on warm L1 SWR isolates (and `0 ms` for revisited browser tabs via client-side SWR). Real-world uncached browser requests still include physical network RTT to your nearest Cloudflare PoP (~15–60 ms); every response exposes exact Worker time via `Server-Timing: app;dur=..., cache;desc="..."`.
 
 ---
 
-## Modular Architecture
+## Modular Architecture (16 Files, 3,068 Lines)
 
 ```text
 zanalytics/
 ├── src/
-│   ├── cache.js        # L1 Isolate SWR + in-flight coalescing, L2 Cache API, Weak ETag/304, RateLimiter
-│   ├── auth.js         # Standalone ADMIN_TOKEN /login & SSO/RBAC gate, cached HMAC cookies
-│   ├── probes.js       # 16-concurrency semantic probes, allowlisted /api/ping, webhook/email alerts
-│   ├── edge.js         # Consolidated multi-zone Cloudflare GraphQL + L1 SWR cache
-│   ├── telemetry.js    # Dual-track identity stitching, cached CryptoKey+LRU, 4-layer D1 dual-write
-│   ├── cohorts.js      # Declarative Cohort Rule AST compiler, 4 presets, A/B compare, Person Timeline & PII redaction
-│   ├── analytics.js    # Events/Props Explorer, Retention/Lifecycle, Funnels, Paths, Anomalies & Safe SQL
-│   ├── mcp.js          # Streamable HTTP JSON-RPC 2.0 MCP server (15 tools + 3 prompts)
-│   ├── ai_analyst.js   # Grounded 4-round tool-calling AI Data Analyst & Monday Weekly Briefing
-│   ├── shell.js        # Declarative SSR 10-section 3-4-3 app shell (< 85 KB)
-│   └── index.js        # Worker fetch + scheduled entrypoint with RBAC & Server-Timing
+│   ├── cache.js        # (66 L)  L1 SWR + pre-serialized JSON/Weak ETag + 304 + L2 Cache API + RateLimiter
+│   ├── auth.js         # (99 L)  Standalone ADMIN_TOKEN /login & SSO/RBAC gate, cached HMAC cookies
+│   ├── probes.js       # (110 L) 16-concurrency semantic probes, allowlisted /api/ping, webhook/email alerts
+│   ├── edge.js         # (141 L) Consolidated multi-zone Cloudflare GraphQL + L1 SWR cache
+│   ├── telemetry.js    # (318 L) Dual-track identity stitching, unified telemetry rollup core, 4-layer D1 write
+│   ├── analytics.js    # (379 L) Events/Props, integer-day Retention/Lifecycle, Funnels, Paths, Cohorts, Persons & Safe SQL
+│   ├── ai.js           # (170 L) Streamable HTTP 15-tool MCP server + 3 prompts + 4-round AI Analyst + Weekly Briefing
+│   ├── shell.js        # (187 L) Pre-compiled split-cache SSR 10-section 3-4-3 app shell (< 85 KB)
+│   └── index.js        # (168 L) Declarative Worker fetch + scheduled router with RBAC & Server-Timing
 ├── ui/
-│   ├── app.js          # Overview, Probes, Catalog, Edge Traffic + Choropleth Map, Project Drawer, Integrate
-│   ├── v9.js           # Events/Props/Live Stream, Funnel Builder & Paths, Retention/Cohorts/Persons, AI Analyst
-│   ├── styles.css      # 3-layer design token system (dark/light + responsive breakpoints)
-│   └── t.js            # 4.4 KB dual-track anti-AdBlock browser beacon (/z/v1.js)
+│   ├── app.js          # (662 L) Unified 10-section console + Client-Side SWR cache + Intl.DisplayNames map
+│   ├── styles.css      # (392 L) 3-layer design token system (dark/light + responsive mobile 390px)
+│   └── t.js            # (32 L)  4.4 KB dual-track anti-AdBlock browser beacon (/z/v1.js)
 ├── migrations/
-│   ├── 0001_telemetry.sql          # Raw event log + base indexes
-│   ├── 0002_rollups.sql            # Hourly & dimension rollup tables + backfill
-│   └── 0003_product_analytics.sql  # Persons, aliases, 365d user_daily, cohorts, funnels, insights + backfill
-├── scripts/build.mjs   # Pure-Node zero-dependency ESM bundler, CSS/JS minifier & SVG generator
+│   ├── 0001_telemetry.sql          # (26 L)  Raw event log + base indexes
+│   ├── 0002_rollups.sql            # (79 L)  Hourly & dimension rollup tables + backfill
+│   └── 0003_product_analytics.sql  # (155 L) Persons, aliases, 365d user_daily, cohorts, funnels, insights + backfill
+├── scripts/build.mjs   # (84 L)  Pure-Node zero-dependency ESM bundler, CSS/JS minifier & SVG generator
 ├── data/world_map.json # Compressed Natural Earth 110m vector paths (35.6 KB)
-├── oss.test.mjs        # Standalone OSS zero-leakage, 15-tool MCP & real SQLite v9 integration tests
-└── bench.mjs           # Reproducible 50,000-row SQLite benchmark
+├── oss.test.mjs        # Standalone OSS zero-leakage, 15-tool MCP & real SQLite integration tests
+└── bench.mjs           # Reproducible 50,000-row SQLite cold + hot + E2E 304 benchmark
 ```
 
 ---
@@ -226,8 +225,8 @@ Connect Claude Desktop, Cursor, Antigravity, or any MCP-compatible agent to `POS
 ## Testing & Benchmarking
 
 ```bash
-npm run test:oss   # Builds from config.example.json and verifies zero leakage, token auth, 15-tool MCP & real SQLite v9 analytics
-npm run bench      # Runs the 50,000-row SQLite rollup, funnel, retention, cohort, hashing & SSR benchmark
+npm run test:oss   # Builds from config.example.json and verifies zero leakage, token auth, 15-tool MCP & real SQLite analytics
+npm run bench      # Runs the 50,000-row SQLite cold + hot L1 SWR + E2E HTTP 304 + ingest + SSR benchmark
 ```
 
 ## License

@@ -267,4 +267,4 @@ assert.equal(briefJson.ok, true);
 assert.ok(briefJson.id >= 1 && typeof briefJson.summaryMd === "string" && briefJson.summaryMd.length > 40);
 assert.equal(briefJson.summaryMd.includes("zalize"), false);
 
-console.log("[PASS] zanalytics v9.0 OSS standalone config build, 15-tool MCP & real SQLite product analytics passed (zero private leakage)!");
+console.log("[PASS] zanalytics v10.0 OSS standalone config build, 15-tool MCP & real SQLite product analytics passed (zero private leakage)!");

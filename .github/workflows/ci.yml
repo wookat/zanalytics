@@ -14,7 +14,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Build & verify standalone OSS v9.0 bundle (15-tool MCP + SQLite analytics)
+      - name: Build & verify standalone OSS v10.0 bundle (15-tool MCP + SQLite analytics)
         run: npm test
-      - name: Run 50,000-row SQLite rollup, funnel, retention & cohort benchmark
+      - name: Run 50,000-row SQLite cold + hot L1 SWR + E2E 304 benchmark
         run: npm run bench
