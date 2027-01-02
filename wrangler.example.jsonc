@@ -20,6 +20,7 @@
     {
       // Create via: npx wrangler d1 create analytics-telemetry
       // Migrate via: npx wrangler d1 migrations apply analytics-telemetry --remote
+      // (Applies 0001_telemetry.sql, 0002_rollups.sql, and 0003_product_analytics.sql)
       "binding": "TELEMETRY_DB",
       "database_name": "analytics-telemetry",
       "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID"
@@ -29,7 +30,14 @@
     "REQUIRE_ACCESS": "1",
     "AUTH_MODE": "token",
     "ALERT_FROM": "Acme Analytics <noreply@example.com>"
-    // Optional: set ALERT_EMAIL and secrets ADMIN_TOKEN, CF_ANALYTICS_TOKEN, RESEND_API_KEY, NTFY_URL, or ALERT_WEBHOOK_URL
+    // Optional v9.0 Product Analytics & AI Analyst variables:
+    // "AI_API_BASE": "https://api.openai.com/v1",       // Any OpenAI-compatible Chat Completions endpoint
+    // "AI_MODEL": "gpt-4o-mini",                        // Model name for /api/ai/analyze & weekly briefings
+    // "WEEKLY_BRIEFING_DISPATCH": "1",                  // Email/webhook Monday UTC weekly digest
+    // "REQUIRE_SIGNED_IDENTIFY": "0"                    // Set "1" + IDENTIFY_SIGNING_SECRET to enforce HMAC-signed zalizeIdentify()
+    // Optional secrets via `npx wrangler secret put`:
+    //   ADMIN_TOKEN, CF_ANALYTICS_TOKEN, AI_API_KEY, IDENTIFY_SIGNING_SECRET,
+    //   RESEND_API_KEY, NTFY_URL, ALERT_WEBHOOK_URL
   },
   "triggers": {
     "crons": ["25 0 * * *", "0 6 * * *"]

@@ -1,20 +1,24 @@
 {
   "name": "zanalytics",
-  "version": "8.0.0",
+  "version": "9.0.0",
   "private": false,
   "license": "MIT",
   "type": "module",
-  "description": "Ultra-fast single-Worker Cloudflare Edge analytics, zero-cookie anti-AdBlock D1 rollup telemetry, semantic uptime probes & AI Agent MCP server",
+  "description": "Edge-native product analytics (funnels, paths, D1-D30 retention, dynamic cohorts, dual-track identity), anti-AdBlock D1 rollups, semantic uptime probes, 15-tool MCP & grounded AI data analyst on a single Cloudflare Worker",
   "repository": {
     "type": "git",
     "url": "https://github.com/wookat/zanalytics.git"
   },
   "keywords": [
     "cloudflare-workers",
-    "analytics",
+    "product-analytics",
+    "funnels",
+    "retention",
+    "cohorts",
     "d1",
     "privacy",
     "mcp",
+    "ai-analyst",
     "uptime",
     "self-hosted",
     "anti-adblock"

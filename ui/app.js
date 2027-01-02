@@ -21,10 +21,13 @@
     overview: { path: "/", group: "监控与资产", title: "运行概览" },
     probes: { path: "/probes", group: "监控与资产", title: "健康探针" },
     catalog: { path: "/catalog", group: "监控与资产", title: "资产台账" },
-    traffic: { path: "/traffic", group: "数据统计", title: "边缘流量与地图" },
-    telemetry: { path: "/telemetry", group: "数据统计", title: "第一方埋点" },
-    architecture: { path: "/architecture", group: "底座与接入", title: "架构与治理" },
-    integrate: { path: "/integrate", group: "底座与接入", title: "SDK 与 MCP 接入" },
+    traffic: { path: "/traffic", group: "产品分析", title: "边缘流量与地图" },
+    telemetry: { path: "/telemetry", group: "产品分析", title: "埋点与事件" },
+    funnels: { path: "/funnels", group: "产品分析", title: "漏斗与路径" },
+    cohorts: { path: "/cohorts", group: "产品分析", title: "留存与人群" },
+    ai: { path: "/ai", group: "AI 与底座", title: "AI 分析师" },
+    architecture: { path: "/architecture", group: "AI 与底座", title: "架构与治理" },
+    integrate: { path: "/integrate", group: "AI 与底座", title: "SDK 与 MCP 接入" },
   };
   const apiUrl = (p) => !API_BASE ? p : (p.startsWith("/api/status.json") ? API_BASE + p.slice(11) : (p.startsWith("/api/") ? API_BASE + p.slice(4) : API_BASE + p));
   const sectionUrlPath = (sec) => { const m = NAV_SECTIONS[sec] || NAV_SECTIONS.overview; return !API_BASE ? m.path : (m.path === "/" ? API_BASE : API_BASE + m.path); };
@@ -951,18 +954,19 @@
     if ($("pd-updated")) $("pd-updated").textContent = `D1 第一方 · ${WIN_LABELS[data.win] || data.win}`;
     if (!data.available) { body.innerHTML = '<div class="pd-notice">尚未绑定 D1 数据库 <code>TELEMETRY_DB</code>。</div>' + renderTelemetrySnippets(it); return; }
     const s = data.summary || {}, kpiHtml = `<section class="pd-kpi-grid">${[
-      ["去重独立访客 (UV)", "零 Cookie", "", fmtNum(s.uv), "按月轮换匿名哈希精确去重"],
+      ["去重独立访客 (UV)", "双轨去重", "", fmtNum(s.uv), "跨会话/跨端 person_id 精确去重"],
       ["页面浏览 (PV)", `${fmtNum(s.sessions)} 会话`, " is-muted", fmtNum(s.pageviews), "支持 SPA 路由切换自动采集"],
       ["平均停留时长", "有效可见", " is-muted", fmtDurSec(s.avgDurationSec), "visibilitychange 精准上报"],
       ["单页跳出率", "Bounce", " is-muted", `${s.bounceRatePct || 0}%`, "单次会话仅浏览 1 页占比"],
       ["多次回访占比", `${fmtNum(s.returningUv)} 人`, "", `${s.returningPct || 0}%`, "跨日或跨会话重复活跃"],
       ["自定义转化事件", "Funnel", " is-muted", fmtNum(s.customEvents), "signup / export / purchase"],
     ].map(([l, t, tc, v, sub]) => `<div class="pd-kpi"><div class="pd-kpi-top"><span class="pd-kpi-label">${l}</span><span class="kpi-tag${tc}">${t}</span></div><div class="pd-kpi-val">${v}</div><div class="pd-kpi-sub">${sub}</div></div>`).join("")}</section>`;
+    const jumpHtml = `<div class="v9-bar" style="margin-bottom:12px"><span class="panel-meta-muted">单项目深度分析：</span><button type="button" class="chip" data-pd-v9="funnels" data-pid="${esc(it.id)}">漏斗与路径 →</button><button type="button" class="chip" data-pd-v9="cohorts" data-pid="${esc(it.id)}">留存与人群 →</button><button type="button" class="chip" data-pd-v9="ai" data-pid="${esc(it.id)}">AI 问数诊断 →</button></div>`;
     const serHtml = `<section class="pd-section"><div class="pd-sec-head"><span class="pd-sec-title">第一方 UV / PV 趋势（D1 预聚合）</span><div class="seg-tabs" id="pd-tel-metric-tabs"><button type="button" class="seg-btn${state.telMetric !== "pageviews" ? " active" : ""}" data-tmet="uv">去重 UV</button><button type="button" class="seg-btn${state.telMetric === "pageviews" ? " active" : ""}" data-tmet="pageviews">页面 PV</button></div></div><svg class="trend-svg" id="pd-tel-svg" style="height:156px"></svg><div class="trend-readout" id="pd-tel-tip">--</div></section>`;
     const paths = data.paths || [], pathHtml = paths.length ? `<section class="pd-section"><div class="pd-sec-head"><span class="pd-sec-title">页面路径与停留时长 Top ${Math.min(15, paths.length)}</span><span class="panel-meta-muted">PV / 平均停留</span></div><div class="pd-path-list">${paths.map((p) => `<div class="pd-path-row"><span class="pd-path-link" style="cursor:default">${esc(p.path)}</span><span class="pd-num">${fmtNum(p.pageviews)} PV</span><span class="pd-num-muted">${fmtDurSec(p.avgDurationSec)}</span></div>`).join("")}</div></section>` : "";
     const two = `<div class="pd-2col">${renderRefPanel(data, "pd-section", "pd-sec-head", "pd-sec-title", "真实引流来源 (Referrer)")}${renderEvtPanel(data, "pd-section", "pd-sec-head", "pd-sec-title", "自定义转化事件与多端分布", false)}</div>`;
     const snips = renderTelemetrySnippets(it), foot = `<div class="pd-foot">数据源：Cloudflare D1 (TELEMETRY_DB) · 防拦截上报：POST ${esc(INGEST_ORIGIN)}/z/e · MCP：POST ${esc(CANONICAL_ORIGIN)}/mcp</div>`;
-    body.innerHTML = !data.hasData ? `<div class="pd-notice"><strong>该项目尚未接入第一方埋点（或当前窗口暂无上报）：</strong>复制下方一行 <code>&lt;script&gt;</code> 即可实时统计。</div>${snips}${kpiHtml}${serHtml}${two}${foot}` : `${kpiHtml}${serHtml}${two}${pathHtml}${snips}${foot}`;
+    body.innerHTML = !data.hasData ? `<div class="pd-notice"><strong>该项目尚未接入第一方埋点（或当前窗口暂无上报）：</strong>复制下方一行 <code>&lt;script&gt;</code> 即可实时统计。</div>${jumpHtml}${snips}${kpiHtml}${serHtml}${two}${foot}` : `${jumpHtml}${kpiHtml}${serHtml}${two}${pathHtml}${snips}${foot}`;
 
     const draw = () => {
       const mk = state.telMetric === "pageviews" ? "pageviews" : "uv", arr = data.series || [], lat = arr[arr.length - 1];
@@ -984,6 +988,8 @@
   };
   $("pd-copy-link").onclick = function () { if (state.project) copyText(`${location.origin}${location.pathname}?project=${encodeURIComponent(state.project)}&win=${encodeURIComponent(state.projWin || "d7")}${state.projMode === "telemetry" ? "&tab=telemetry" : ""}`, this); };
   $("pd-body").onclick = (e) => {
+    const jv9 = e.target.closest("[data-pd-v9]");
+    if (jv9) { const sec = jv9.getAttribute("data-pd-v9"), pid = jv9.getAttribute("data-pid"); closeProjectDrawer(); window.__Z_V9?.scopeProject(sec, pid); return navigateToSection(sec); }
     if (e.target.closest("[data-pd-switch-tel]") && state.project) { state.projMode = "telemetry"; syncDrawerWinUI(); syncUrlState(); return loadTelemetryData(state.project, state.projWin, false); }
     const gi = e.target.closest("[data-pd-goto-int]"); if (gi) { if (gi.getAttribute("data-pd-goto-int")) state.integrateProj = gi.getAttribute("data-pd-goto-int"); closeProjectDrawer(); return navigateToSection("integrate"); }
     const cp = e.target.closest("[data-pd-copy]"); if (cp) return copyText(cp.getAttribute("data-pd-copy"), cp);
@@ -1022,7 +1028,8 @@
     if (!opts.skipHistory) { try { const u = sectionUrlPath(sec) + buildSectionSearch(sec); if (location.pathname + location.search !== u) history.pushState({ section: sec }, "", u); } catch {} }
     if (!opts.keepScroll) scrollTo({ top: 0, behavior: "instant" });
     if (sec === "traffic") { ensureWorldMap(); renderTrafficSection(); }
-    else if (sec === "telemetry") loadTelemetryOverview(state.telOvWin, false);
+    else if (sec === "telemetry") { loadTelemetryOverview(state.telOvWin, false); window.__Z_V9?.onNavigate("telemetry"); }
+    else if (sec === "funnels" || sec === "cohorts" || sec === "ai") window.__Z_V9?.onNavigate(sec);
     else if (sec === "integrate") { populateIntegrateSelect(); renderIntegrateView(); }
     else if (sec === "overview") { renderDailyTrend(); renderDomainBars(); }
   }
@@ -1094,12 +1101,28 @@
     const box = $("int-body"); if (!box) return;
     const pid = state.integrateProj || DATA.defaultProjectId || DATA.items[0]?.id || "main-site", ih = shortUrl(INGEST_ORIGIN);
     const htmlSnip = `<script defer src="${INGEST_ORIGIN}/z/v1.js" data-project="${pid}"></script>`;
-    const sdkSnip = `import { createZalizeTelemetry } from '@zalize/telemetry'\nexport const analytics = createZalizeTelemetry({ project: '${pid}', endpoint: '${INGEST_ORIGIN}/z/e' })\nanalytics.track('export_pdf', { template: 'minimal' })`;
+    const idSnip = `// 用户登录后打通历史匿名行为与跨站人群画像\nwindow.zalizeIdentify?.(user.id, { plan: 'pro', track: 'kaoyan' })\n// 自定义事件 + 属性拆解\nwindow.zalizeTrack?.('export_pdf', { template: 'minimal' })\n// 退出登录时重置本地匿名 ID（防共享设备串号）\nwindow.zalizeReset?.()`;
     const wxSnip = `import { createWeChatTelemetry } from '@zalize/telemetry'\nconst tel = createWeChatTelemetry({ project: '${pid}', endpoint: '${INGEST_ORIGIN}/z/e' })\ntel.pageview('/pages/index/index')\ntel.track('submit_exam', { score: 86 })`;
     const mcpSnip = JSON.stringify({ mcpServers: { [MCP_SERVER_NAME]: { url: `${CANONICAL_ORIGIN}/mcp`, headers: { Authorization: "Bearer <ADMIN_TOKEN_OR_EMERGENCY_TOKEN>" } } } }, null, 2);
     const curlSnip = `curl -X POST ${INGEST_ORIGIN}/z/e -H 'Content-Type: text/plain;charset=UTF-8' -d '{"project":"${pid}","event":"signup","path":"/pricing","utm_source":"github"}'`;
-    const tools = [["get_global_status", "只读", "拉取全站探针最新状态、P50/P95 延迟与异常清单"], ["get_traffic_overview", "只读", "拉取 Cloudflare 边缘流量结构、Top 10 地域与 Top 15 站点"], ["get_telemetry_overview", "只读", "拉取 D1 全站第一方去重 UV、PV、已上报项目榜、Referrer 与转化事件"], ["get_project_analytics", "只读", "按 project_id 联合拉取单项目 Edge GraphQL + D1 第一方埋点深度分析"], ["list_mainlines", "只读", "列出业务主线及其资产数、探针数元数据"], ["ping_registered_url", "运维 (ops)", "对已登记白名单 URL 执行实时按需 HTTP 测活"]];
-    box.innerHTML = `<div class="int-banner"><strong>双通道防拦截设计：</strong>控制台运行在 <code>${esc(CANONICAL_ORIGIN)}</code>，终端浏览器采集脚本与上报走中性路径 <code>${esc(INGEST_ORIGIN)}/z/v1.js</code> 与 <code>/z/e</code>，绕开广告拦截规则；零 Cookie、按月加盐哈希、D1 预聚合 90 天滚动清理。</div><div class="int-test-status" id="int-test-status"></div><div class="int-grid"><section class="int-card"><div class="int-card-head"><span class="int-card-title">1. HTML / SPA 一行防拦截脚本</span><button type="button" class="mini-btn" data-int-copy="${esc(htmlSnip)}">复制</button></div><div class="int-card-sub">体积 &lt; 2 KB，自动采集 SPA 路由、Referrer/UTM 与可见停留时长，暴露 <code>window.zalizeTrack(event, props)</code>。</div><div class="pd-code-card"><pre class="pd-code-pre is-wrap">${esc(htmlSnip)}</pre></div></section><section class="int-card"><div class="int-card-head"><span class="int-card-title">2. TypeScript / React SDK</span><button type="button" class="mini-btn" data-int-copy="${esc(sdkSnip)}">复制</button></div><div class="int-card-sub">支持 Web、Workers Service Binding 与自定义转化事件。</div><div class="pd-code-card"><pre class="pd-code-pre">${esc(sdkSnip)}</pre></div></section><section class="int-card"><div class="int-card-head"><span class="int-card-title">3. 小程序 / 桌面端 / REST 直报</span><button type="button" class="mini-btn" data-int-copy="${esc(wxSnip)}">复制小程序</button></div><div class="int-card-sub">小程序配置合法域名 <code>${esc(ih)}</code> 后即可向 <code>POST ${esc(INGEST_ORIGIN)}/z/e</code> 批量上报。</div><div class="pd-code-card"><pre class="pd-code-pre">${esc(wxSnip)}</pre></div><div class="pd-code-card"><div class="pd-code-head"><span>cURL / 服务端直报</span><button type="button" class="mini-btn" data-int-copy="${esc(curlSnip)}">复制</button></div><pre class="pd-code-pre is-wrap">${esc(curlSnip)}</pre></div></section><section class="int-card"><div class="int-card-head"><span class="int-card-title">4. AI Agent MCP 接入（6 工具）</span><button type="button" class="mini-btn" data-int-copy="${esc(mcpSnip)}">复制配置</button></div><div class="int-card-sub">标准 JSON-RPC 2.0 Streamable HTTP，端点 <code>POST ${esc(CANONICAL_ORIGIN)}/mcp</code>。</div><div class="pd-code-card"><pre class="pd-code-pre">${esc(mcpSnip)}</pre></div></section><section class="int-card is-full"><div class="int-card-head"><span class="int-card-title">内置 MCP 工具清单（${esc(MCP_SERVER_NAME)}）</span><span class="panel-meta-muted">权限对齐 read / ops</span></div><div style="overflow-x:auto"><table class="link-table"><thead><tr><th>工具名</th><th>所需权限</th><th>能力说明</th></tr></thead><tbody>${tools.map(([n, p, d]) => `<tr><td><span class="proto-pill">${n}</span></td><td>${p}</td><td>${d}</td></tr>`).join("")}</tbody></table></div></section></div>`;
+    const tools = [
+      ["get_global_status", "只读", "全站探针健康状态、P50/P95 延迟与异常清单"],
+      ["get_traffic_overview", "只读", "Cloudflare 边缘流量结构、Top 10 地域与 Top 15 站点"],
+      ["get_telemetry_overview", "只读", "D1 全站第一方去重 UV、PV、已上报项目榜、Referrer 与转化事件"],
+      ["get_project_analytics", "只读", "按 project_id 联合拉取单项目 Edge GraphQL + D1 埋点分析"],
+      ["list_mainlines", "只读", "列出业务主线及其资产数、探针数元数据"],
+      ["ping_registered_url", "运维 (ops)", "对已登记白名单 URL 执行实时按需 HTTP 测活"],
+      ["query_events", "只读", "事件列表、props_json 结构化属性拆解与可筛选实时事件流"],
+      ["run_funnel", "只读", "多步（2–8 步）跨会话转化漏斗、中位转化耗时与维度拆解"],
+      ["get_retention_and_lifecycle", "只读", "D1–D30 / W1–W7 队列留存热力矩阵、生命周期四象限与 DAU/WAU/MAU"],
+      ["get_user_paths", "只读", "从入口页向后展开或从转化事件向前溯源的 Top 流转路径"],
+      ["query_cohorts", "只读", "列出或实时计算内置/自定义规则人群规模、设备/来源分布"],
+      ["compare_cohorts", "只读", "两组人群规模、活跃天数、高频转化事件横向对比"],
+      ["inspect_person", "只读 (脱敏)", "检索用户目录或查看单用户跨项目画像、标签与完整时间轴"],
+      ["detect_anomalies", "只读", "DoD/WoW/MoM 周期环比对比与 ≥25% 显著异动自动诊断"],
+      ["query_analytics_sql", "运维 (ops)", "对 telemetry_* 表的严格只读 SELECT 查询（最多 200 行）"],
+    ];
+    box.innerHTML = `<div class="int-banner"><strong>v9.0 双轨身份 + 防拦截架构：</strong>控制台运行在 <code>${esc(CANONICAL_ORIGIN)}</code>，终端采集走中性路径 <code>${esc(INGEST_ORIGIN)}/z/v1.js</code> 与 <code>/z/e</code>（&lt; 4.5 KB），默认支持 <code>anon_id</code> + <code>zalizeIdentify</code> 跨站合并、滚动深度、<code>data-track</code> 点击与 LCP/CLS；加 <code>data-mode="strict"</code> 可切回严格零存储模式。</div><div class="int-test-status" id="int-test-status"></div><div class="int-grid"><section class="int-card"><div class="int-card-head"><span class="int-card-title">1. HTML / SPA 一行防拦截脚本</span><button type="button" class="mini-btn" data-int-copy="${esc(htmlSnip)}">复制</button></div><div class="int-card-sub">自动采集 SPA 路由、Referrer/UTM、停留时长、滚动深度、外链点击与 LCP/CLS。</div><div class="pd-code-card"><pre class="pd-code-pre is-wrap">${esc(htmlSnip)}</pre></div></section><section class="int-card"><div class="int-card-head"><span class="int-card-title">2. 身份识别、自定义事件与退出重置</span><button type="button" class="mini-btn" data-int-copy="${esc(idSnip)}">复制</button></div><div class="int-card-sub">登录后调用 <code>zalizeIdentify</code> 自动合并匿名历史，支持跨产品人群与留存分析。</div><div class="pd-code-card"><pre class="pd-code-pre">${esc(idSnip)}</pre></div></section><section class="int-card"><div class="int-card-head"><span class="int-card-title">3. 小程序 / 桌面端 / REST 直报</span><button type="button" class="mini-btn" data-int-copy="${esc(wxSnip)}">复制小程序</button></div><div class="int-card-sub">小程序配置合法域名 <code>${esc(ih)}</code> 后向 <code>POST ${esc(INGEST_ORIGIN)}/z/e</code> 批量上报。</div><div class="pd-code-card"><pre class="pd-code-pre">${esc(wxSnip)}</pre></div><div class="pd-code-card"><div class="pd-code-head"><span>cURL / 服务端直报</span><button type="button" class="mini-btn" data-int-copy="${esc(curlSnip)}">复制</button></div><pre class="pd-code-pre is-wrap">${esc(curlSnip)}</pre></div></section><section class="int-card"><div class="int-card-head"><span class="int-card-title">4. AI Agent MCP 接入（15 工具 + 3 剧本）</span><button type="button" class="mini-btn" data-int-copy="${esc(mcpSnip)}">复制配置</button></div><div class="int-card-sub">标准 JSON-RPC 2.0 Streamable HTTP，端点 <code>POST ${esc(CANONICAL_ORIGIN)}/mcp</code>，兼容 Antigravity / Claude / Cursor。</div><div class="pd-code-card"><pre class="pd-code-pre">${esc(mcpSnip)}</pre></div></section><section class="int-card is-full"><div class="int-card-head"><span class="int-card-title">内置 MCP 分析工具清单（${esc(MCP_SERVER_NAME)} · 15 Tools）</span><span class="panel-meta-muted">权限对齐 read / ops</span></div><div style="overflow-x:auto"><table class="link-table"><thead><tr><th>工具名</th><th>所需权限</th><th>能力说明</th></tr></thead><tbody>${tools.map(([n, p, d]) => `<tr><td><span class="proto-pill">${n}</span></td><td>${p}</td><td>${d}</td></tr>`).join("")}</tbody></table></div></section></div>`;
     box.onclick = (e) => {
       const cp = e.target.closest("[data-int-copy]"); if (cp) return copyText(cp.getAttribute("data-int-copy"), cp);
       const op = e.target.closest("[data-int-open-drawer]"); if (op) { state.projMode = "telemetry"; openProjectDrawer(op.getAttribute("data-int-open-drawer")); }
@@ -1151,6 +1174,9 @@
   }
   if ($("cmd-list")) $("cmd-list").onclick = (e) => { const b = e.target.closest("[data-cmd-idx]"); if (b) execCmd(cmdEntries[+b.getAttribute("data-cmd-idx")]); };
 
+  /* ── Expose Clean Bridge for ui/v9.js Product Analytics Views ── */
+  window.__Z_CTX = { $, $$, DATA, state, apiUrl, esc, fmtNum, fmtDurSec, navigateToSection, handleAuthStatus, copyText, formatLocalTime, bindTabs };
+
   /* ── Boot & Async Hydration ── */
   syncSectionUI(state.section); syncControlUI();
   renderCoverTrafficKpis(); renderMainlineHealthKpi(); renderIncidents(); renderHistory(); renderDailyTrend(); renderDomainBars(); renderTrafficSection(); renderGroups(); renderMajors(); renderSubChips(); renderPinnedBar(); renderFleet();
@@ -1158,11 +1184,12 @@
   if (state.section === "telemetry") loadTelemetryOverview(state.telOvWin, false);
   if (state.section === "integrate") { populateIntegrateSelect(); renderIntegrateView(); }
   if (CATALOG_LOADING) {
-    fetch(apiUrl("/assets/catalog.json?v=" + encodeURIComponent(DATA.assetVer || "80"))).then((r) => r.ok ? r.json() : []).then((items) => {
+    fetch(apiUrl("/assets/catalog.json?v=" + encodeURIComponent(DATA.assetVer || "90"))).then((r) => r.ok ? r.json() : []).then((items) => {
       if (!Array.isArray(items)) return;
       DATA.items = items; CATALOG_LOADING = false; rebuildItemLookup(); FLAT_ENDPOINTS = buildFlatEndpoints(); syncControlUI();
       renderTrafficSection(); renderGroups(); renderMajors(); renderSubChips(); renderPinnedBar(); renderFleet();
       if (state.section === "integrate") { populateIntegrateSelect(); renderIntegrateView(); }
+      window.__Z_V9?.onCatalogReady();
       if (state.project) openProjectDrawer(state.project);
     }).catch(() => { CATALOG_LOADING = false; });
   } else if (state.project) openProjectDrawer(state.project);

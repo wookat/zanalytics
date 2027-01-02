@@ -1,4 +1,4 @@
-// zanalytics v8.0 — Reproducible Performance & Code-Reduction Benchmark (50,000 real SQLite rows)
+// zanalytics v9.0 — Reproducible Performance & Product Analytics Benchmark (50,000 real SQLite rows)
 import { DatabaseSync } from "node:sqlite";
 import { performance } from "node:perf_hooks";
 import { existsSync, readFileSync } from "node:fs";
@@ -42,8 +42,9 @@ for (let i = 0; i < N; i++) {
     i % 3 === 0 ? "mobile" : "desktop", ev === "leave" ? (2000 + (i % 45) * 1000) : 0, nowSec - (i % (30 * 86400))
   );
 }
-// Populate rollup tables using the exact idempotent migration SQL (0002_rollups.sql)
+// Populate rollup & v9 product analytics tables using the exact production migrations (0002 + 0003 backfill)
 db.exec(readFileSync(path.join(ROOT, "migrations/0002_rollups.sql"), "utf8"));
+db.exec(readFileSync(path.join(ROOT, "migrations/0003_product_analytics.sql"), "utf8"));
 db.exec("COMMIT");
 
 let queryCount = 0;
@@ -159,13 +160,46 @@ for (let i = 0; i < 100; i++) {
 }
 const ssrMs = (performance.now() - t0) / 100;
 
-const rAsset1 = await workerMod.default.fetch(new Request(`${dashOrigin}/assets/app.js?v=80`), ssrEnv);
+const rAsset1 = await workerMod.default.fetch(new Request(`${dashOrigin}/assets/app.js?v=90`), ssrEnv);
 const etag = rAsset1.headers.get("etag");
-const rAsset304 = await workerMod.default.fetch(new Request(`${dashOrigin}/assets/app.js?v=80`, { headers: { "if-none-match": etag } }), ssrEnv);
+const rAsset304 = await workerMod.default.fetch(new Request(`${dashOrigin}/assets/app.js?v=90`, { headers: { "if-none-match": etag } }), ssrEnv);
+
+// 5. v9.0 Product Analytics benchmarks on 50,000 rows: Retention (cold & L1 hot), 3-Step Funnel, and Cohort Evaluation
+t0 = performance.now();
+for (let i = 0; i < 5; i++) {
+  const r = await workerMod.queryRetentionAndLifecycle(env, primaryProj, "day", "", { bypassCache: true });
+  if (!r.ok || !r.available) throw new Error("retention bench failed");
+}
+const retColdMs = (performance.now() - t0) / 5;
+
+await workerMod.queryRetentionAndLifecycle(env, primaryProj, "day", "");
+t0 = performance.now();
+for (let i = 0; i < 1000; i++) {
+  const r = await workerMod.queryRetentionAndLifecycle(env, primaryProj, "day", "");
+  if (!r.ok) throw new Error("retention hot fail");
+}
+const retHotMs = (performance.now() - t0) / 1000;
+
+t0 = performance.now();
+for (let i = 0; i < 5; i++) {
+  const f = await workerMod.runFunnelAnalysis(env, {
+    projectId: primaryProj, win: "d30",
+    steps: [{ label: "Home", event: "pageview", pathPrefix: "/" }, { label: "CTA", event: "cta_click" }, { label: "Leave", event: "leave" }],
+  });
+  if (!f.ok) throw new Error("funnel bench failed");
+}
+const funnelMs = (performance.now() - t0) / 5;
+
+t0 = performance.now();
+for (let i = 0; i < 5; i++) {
+  const c = await workerMod.evaluateCohort(env, "returning-power", primaryProj);
+  if (!c.ok) throw new Error("cohort bench failed: " + JSON.stringify(c));
+}
+const cohortMs = (performance.now() - t0) / 5;
 
 const baseline = { projMs: 30.33, ovMs: 147.3, ingestOps: 4526, ssrMs: 0.45, ssrBytes: 67339, ssrKv: 3 };
 const out = {
-  version: "8.0",
+  version: "9.0",
   rowsInSqlite: N,
   queryProjectTelemetry_d30_coldRollup_ms: Number(projColdMs.toFixed(2)),
   queryProjectTelemetry_d30_coldQueries: projColdQ,
@@ -176,6 +210,10 @@ const out = {
   queryTelemetryOverview_d30_coldSpeedup: (baseline.ovMs / Math.max(0.01, ovColdMs)).toFixed(1) + "x",
   queryTelemetryOverview_d30_hotL1_ms: Number(ovHotMs.toFixed(4)),
   queryTelemetryOverview_hotSpeedup: Math.round(baseline.ovMs / Math.max(0.0001, ovHotMs)) + "x",
+  v9_retention_d30_cold_ms: Number(retColdMs.toFixed(2)),
+  v9_retention_d30_hotL1_ms: Number(retHotMs.toFixed(4)),
+  v9_funnel_3step_d30_ms: Number(funnelMs.toFixed(2)),
+  v9_cohort_eval_ms: Number(cohortMs.toFixed(2)),
   visitorHash_2000_uncached_ms: Number(hashUncachedMs.toFixed(2)),
   visitorHash_2000_cachedLRU_ms: Number(hashCachedMs.toFixed(2)),
   visitorHash_speedup: Math.round(hashUncachedMs / Math.max(0.01, hashCachedMs)) + "x",

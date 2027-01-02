@@ -5,8 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const VERSION = "8.0";
-const ASSET_VER = "80";
+const VERSION = "9.0";
+const ASSET_VER = "90";
 
 function parseArgs(argv) {
   let configPath = process.env.ZANALYTICS_CONFIG || "";
@@ -135,7 +135,7 @@ function normalizeConfig(raw) {
 }
 
 function bundleWorker(genCode) {
-  const order = ["cache.js", "auth.js", "probes.js", "edge.js", "telemetry.js", "mcp.js", "shell.js", "index.js"];
+  const order = ["cache.js", "auth.js", "probes.js", "edge.js", "telemetry.js", "cohorts.js", "analytics.js", "mcp.js", "ai_analyst.js", "shell.js", "index.js"];
   const chunks = [`// Auto-generated zanalytics v${VERSION} single-file Worker bundle — DO NOT EDIT DIRECTLY\n`, genCode];
   for (const file of order) {
     let code = fs.readFileSync(path.join(ROOT, "src", file), "utf8");
@@ -156,7 +156,7 @@ function main() {
   const { cfg, sites, checks, checkGroups, majorCats, aggEndpoints, surfCounts, archSvg } = normalizeConfig(rawCfg);
 
   const rawCss = fs.readFileSync(path.join(ROOT, "ui", "styles.css"), "utf8");
-  const rawApp = fs.readFileSync(path.join(ROOT, "ui", "app.js"), "utf8");
+  const rawApp = fs.readFileSync(path.join(ROOT, "ui", "app.js"), "utf8") + "\n" + fs.readFileSync(path.join(ROOT, "ui", "v9.js"), "utf8");
   const rawBeacon = fs.readFileSync(path.join(ROOT, "ui", "t.js"), "utf8").replaceAll("__INGEST_ORIGIN__", cfg.ingestOrigin);
   const worldMap = fs.readFileSync(path.join(ROOT, "data", "world_map.json"), "utf8").trim();
 

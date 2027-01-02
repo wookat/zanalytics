@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -148,7 +149,7 @@ assert.equal(rGoodIngest.status, 204);
 assert.equal(inserted.length, 1);
 assert.equal(inserted[0][0], "main-site");
 
-// MCP works with Bearer ADMIN_TOKEN and returns custom serverInfo name
+// MCP works with Bearer ADMIN_TOKEN and returns custom serverInfo name, 15 tools & 3 prompts
 const rMcp = await worker.fetch(
   new Request("https://analytics.example.com/mcp", {
     method: "POST",
@@ -160,4 +161,110 @@ const rMcp = await worker.fetch(
 assert.equal(rMcp.status, 200);
 assert.equal((await rMcp.json()).result.serverInfo.name, "acme-analytics-mcp");
 
-console.log("[PASS] zanalytics OSS standalone config build & tests passed (zero private leakage)!");
+const rMcpTools = await worker.fetch(
+  new Request("https://analytics.example.com/mcp", {
+    method: "POST",
+    headers: { authorization: `Bearer ${ADMIN_SECRET}`, "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+  }),
+  env,
+);
+assert.equal((await rMcpTools.json()).result.tools.length, 15);
+
+const rMcpPrompts = await worker.fetch(
+  new Request("https://analytics.example.com/mcp", {
+    method: "POST",
+    headers: { authorization: `Bearer ${ADMIN_SECRET}`, "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "prompts/list" }),
+  }),
+  env,
+);
+assert.equal((await rMcpPrompts.json()).result.prompts.length, 3);
+
+// 4. Real SQLite end-to-end verification of v9.0 Product Analytics on OSS standalone bundle (0001 + 0002 + 0003)
+const db = new DatabaseSync(":memory:");
+db.exec(readFileSync(path.join(ROOT, "migrations", "0001_telemetry.sql"), "utf8"));
+db.exec(readFileSync(path.join(ROOT, "migrations", "0002_rollups.sql"), "utf8"));
+db.exec(readFileSync(path.join(ROOT, "migrations", "0003_product_analytics.sql"), "utf8"));
+const realD1 = {
+  prepare(sql) {
+    return {
+      bind(...args) {
+        return {
+          _sql: sql, _args: args,
+          async first() { return db.prepare(sql).get(...args) || null; },
+          async all() { return { results: db.prepare(sql).all(...args) }; },
+          async run() {
+            const info = db.prepare(sql).run(...args);
+            return { meta: { changes: Number(info.changes) || 0, last_row_id: Number(info.lastInsertRowid) || 0 } };
+          },
+        };
+      },
+    };
+  },
+  async batch(stmts) {
+    const out = [];
+    db.exec("BEGIN");
+    try {
+      for (const s of stmts) {
+        const ps = db.prepare(s._sql);
+        if (/^\s*(SELECT|WITH|PRAGMA)/i.test(s._sql)) out.push({ results: ps.all(...s._args) });
+        else {
+          const info = ps.run(...s._args);
+          out.push({ meta: { changes: Number(info.changes) || 0, last_row_id: Number(info.lastInsertRowid) || 0 } });
+        }
+      }
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    return out;
+  },
+};
+const sqlEnv = { ...env, TELEMETRY_DB: realD1 };
+const waitTasks = [];
+const ctx = { waitUntil: (p) => waitTasks.push(p) };
+const ing = (events) => worker.fetch(new Request("https://example.com/z/e", {
+  method: "POST",
+  headers: { origin: "https://example.com", "user-agent": "Mozilla/5.0 Chrome/135", "cf-connecting-ip": "203.0.113.5", "cf-ipcountry": "US", "content-type": "text/plain" },
+  body: JSON.stringify({ events }),
+}), sqlEnv, ctx);
+
+assert.equal((await ing([{ project: "main-site", event: "pageview", path: "/", aid: "oss_aid_1", sid: "s1" }])).status, 204);
+assert.equal((await ing([
+  { project: "main-site", event: "$identify", path: "/pricing", aid: "oss_aid_1", sid: "s1", user_id: "acme_u1", traits: { plan: "pro" } },
+  { project: "main-site", event: "checkout", path: "/pricing", aid: "oss_aid_1", sid: "s1", user_id: "acme_u1", props: { tier: "pro" } },
+])).status, 204);
+await Promise.all(waitTasks);
+
+const ossAuth = { authorization: `Bearer ${ADMIN_SECRET}`, "content-type": "application/json" };
+const rFun = await worker.fetch(new Request("https://analytics.example.com/api/funnels/run", {
+  method: "POST", headers: ossAuth,
+  body: JSON.stringify({ projectId: "main-site", win: "d7", steps: [{ label: "Home", event: "pageview", pathPrefix: "/" }, { label: "Checkout", event: "checkout" }] }),
+}), sqlEnv);
+const funJson = await rFun.json();
+assert.equal(funJson.ok, true);
+assert.equal(funJson.steps[0].users, 1);
+assert.equal(funJson.steps[1].users, 1);
+
+const rRet = await worker.fetch(new Request("https://analytics.example.com/api/retention.json?id=main-site&unit=day", { headers: ossAuth }), sqlEnv);
+const retJson = await rRet.json();
+assert.equal(retJson.ok, true);
+assert.equal(retJson.stickiness.dau, 1);
+
+const rCoh = await worker.fetch(new Request("https://analytics.example.com/api/cohorts.json?id=main-site&evaluate=identified-users", { headers: ossAuth }), sqlEnv);
+const cohJson = await rCoh.json();
+assert.equal(cohJson.ok, true);
+assert.equal(cohJson.evaluation.count, 1);
+
+const rBrief = await worker.fetch(new Request("https://analytics.example.com/api/ai/briefing", {
+  method: "POST", headers: ossAuth,
+  body: JSON.stringify({ projectId: "main-site", win: "d7", dispatch: false }),
+}), sqlEnv);
+const briefJson = await rBrief.json();
+assert.equal(briefJson.ok, true);
+assert.ok(briefJson.id >= 1 && typeof briefJson.summaryMd === "string" && briefJson.summaryMd.length > 40);
+assert.equal(briefJson.summaryMd.includes("zalize"), false);
+
+console.log("[PASS] zanalytics v9.0 OSS standalone config build, 15-tool MCP & real SQLite product analytics passed (zero private leakage)!");

@@ -193,18 +193,21 @@ export function buildWebhookPayload(url, summary, report) {
 }
 
 export async function dispatchAlerts(env, report, newlyFailed, recovered, fetchImpl = fetch) {
-  if (!newlyFailed.length && !recovered.length) return { sent: [] };
+  const isCustom = Boolean(report?.customTitle && report?.customBody);
+  if (!isCustom && !newlyFailed.length && !recovered.length) return { sent: [] };
   const lines = [`[${CFG.brandName} ${CFG.version}] ${report.passed}/${report.total} OK (${report.utcDate})`];
   if (newlyFailed.length) lines.push(`NEW FAIL: ${report.failed.filter((f) => newlyFailed.includes(f.id)).map((f) => `${f.id}(${f.error || f.status})`).join(", ")}`);
   if (recovered.length) lines.push(`RECOVERED: ${recovered.join(", ")}`);
   lines.push(`Dashboard: ${CFG.canonicalOrigin}/probes`);
-  const summary = lines.join("\n");
-  const subject = newlyFailed.length ? `[ALERT] ${CFG.brandShort} ${newlyFailed.length} service(s) down (${report.utcDate})` : `[RECOVERED] ${CFG.brandShort} all ${report.total} services healthy (${report.utcDate})`;
+  const summary = isCustom ? String(report.customBody) : lines.join("\n");
+  const subject = isCustom ? String(report.customTitle) : (newlyFailed.length ? `[ALERT] ${CFG.brandShort} ${newlyFailed.length} service(s) down (${report.utcDate})` : `[RECOVERED] ${CFG.brandShort} all ${report.total} services healthy (${report.utcDate})`);
   const sent = [];
 
   if (env?.ZMAIL_API_KEY && env?.ALERT_EMAIL) {
     const zf = env.ZMAIL?.fetch ? (u, i) => env.ZMAIL.fetch(u, i) : fetchImpl;
-    const idem = `sentinel-${report.utcDate}-f-${newlyFailed.join(".") || "0"}-r-${recovered.join(".") || "0"}`.slice(0, 120);
+    const idem = isCustom
+      ? `zanalytics-briefing-${report.utcDate}`.slice(0, 120)
+      : `sentinel-${report.utcDate}-f-${newlyFailed.join(".") || "0"}-r-${recovered.join(".") || "0"}`.slice(0, 120);
     try {
       const r = await zf(env.ZMAIL_ENDPOINT || CFG.zmailUrl || "https://zmail.internal/emails", {
         method: "POST",

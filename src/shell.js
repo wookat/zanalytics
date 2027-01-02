@@ -13,6 +13,9 @@ const IC = {
   catalog: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
   traffic: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
   telemetry: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
+  funnels: '<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
+  cohorts: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  ai: '<path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/>',
   architecture: '<rect x="9" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><path d="M12 9v3M6 15v-3h12v3"/>',
   integrate: '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
   close: '<path d="M18 6 6 18M6 6l12 12"/>',
@@ -74,8 +77,8 @@ export function renderStatusHtml(report, history, traffic, auth = null, accountU
 
   const navGroups = [
     ["监控与资产", [["overview", "/", "运行概览", ""], ["probes", "/probes", "健康探针", `<span class="sb-badge ${allOk ? "is-ok" : "is-err"}" id="sb-probes-badge">${allOk ? rep.total : rep.failedCount + " 异常"}</span>`, !allOk], ["catalog", "/catalog", "资产台账", `<span class="sb-badge">${ALL_SITES.length}</span>`]]],
-    ["数据统计", [["traffic", "/traffic", "边缘流量与地图", ""], ["telemetry", "/telemetry", "第一方埋点", '<span class="sb-badge is-accent" id="sb-tel-badge">D1</span>']]],
-    ["底座与接入", [["architecture", "/architecture", "架构与治理", ""], ["integrate", "/integrate", "SDK 与 MCP 接入", ""]]],
+    ["产品分析", [["traffic", "/traffic", "边缘流量与地图", ""], ["telemetry", "/telemetry", "埋点与事件", '<span class="sb-badge is-accent" id="sb-tel-badge">D1</span>'], ["funnels", "/funnels", "漏斗与路径", ""], ["cohorts", "/cohorts", "留存与人群", ""]]],
+    ["AI 与底座", [["ai", "/ai", "AI 分析师", '<span class="sb-badge is-accent">MCP</span>'], ["architecture", "/architecture", "架构与治理", ""], ["integrate", "/integrate", "SDK 与 MCP 接入", ""]]],
   ];
   const navHtml = navGroups.map(([gTitle, items]) => `<div class="sb-group"><div class="sb-group-title">${gTitle}</div>${items.map(([k, p, lbl, badge, err]) => `<a class="sb-item${actN(k)}${err ? " has-err" : ""}" href="${navHref(p)}" data-nav="${k}" title="${lbl}">${svg(k)}<span class="sb-item-label">${lbl}</span>${badge}</a>`).join("")}</div>`).join("");
   const extLinks = CFG.sidebarLinks.map((l) => `<a class="sb-ext" href="${escHtml(l.url)}" target="_blank" rel="noopener" title="${escHtml(l.label)}">${svg(l.icon)}<span class="sb-item-label">${escHtml(l.label)}</span><span class="sb-ext-arrow">↗</span></a>`).join("");
@@ -211,10 +214,35 @@ export function renderStatusHtml(report, history, traffic, auth = null, accountU
 
     <div class="view-pane${actP("telemetry")}" data-view-pane="telemetry">
       <div class="sec-head is-view-top" id="telemetry-section">
-        <div><h1 class="sec-title">第一方埋点与转化全局台</h1><p class="sec-desc">汇总 Cloudflare D1 零 Cookie 去重 UV、外部 Referrer、UTM 归因、页面停留时长与自定义转化事件</p></div>
-        <div class="top-actions">${segBtns("tel-ov-win-tabs", "data-telwin", [["today", "今天 (24h)"], ["d7", "近 7 天"], ["d30", "近 30 天"]], "d7", "Telemetry window")}<button type="button" class="btn" id="btn-refresh-tel-ov">刷新 D1</button><a class="btn btn-primary" href="${navHref("/integrate")}" data-nav="integrate">接入新项目</a></div>
+        <div><h1 class="sec-title">第一方埋点与事件分析</h1><p class="sec-desc">D1 预聚合 UV、事件属性（props）下钻拆解、实时事件流与外部引流/UTM 归因</p></div>
+        <div class="top-actions">${segBtns("tel-sub-tabs", "data-telsub", [["overview", "总览"], ["events", "事件与属性"], ["stream", "实时事件流"]], "overview", "Telemetry view")}${segBtns("tel-ov-win-tabs", "data-telwin", [["today", "今天 (24h)"], ["d7", "近 7 天"], ["d30", "近 30 天"]], "d7", "Telemetry window")}<button type="button" class="btn" id="btn-refresh-tel-ov">刷新 D1</button><a class="btn btn-primary" href="${navHref("/integrate")}" data-nav="integrate">接入新项目</a></div>
       </div>
       <div class="tel-ov-root" id="tel-ov-body"><div class="pd-loading">切换至第一方埋点视图后自动拉取 D1 全站汇总...</div></div>
+      <div class="v9-pane-sub" id="tel-events-root" style="display:none"></div>
+    </div>
+
+    <div class="view-pane${actP("funnels")}" data-view-pane="funnels">
+      <div class="sec-head is-view-top" id="funnels-section">
+        <div><h1 class="sec-title">转化漏斗与用户路径</h1><p class="sec-desc">自由编排 2–8 步跨会话漏斗、按设备/渠道拆解转化耗时，并追踪站内前后流转路径</p></div>
+        <div class="top-actions">${segBtns("fun-mode-tabs", "data-funmode", [["funnel", "多步漏斗"], ["paths", "用户路径"]], "funnel", "Funnels mode")}<select class="select-ctl" id="fun-proj-select" aria-label="选择分析项目"></select>${segBtns("fun-win-tabs", "data-funwin", [["today", "24h"], ["d7", "7 天"], ["d30", "30 天"], ["d90", "90 天"]], "d7", "Funnel window")}</div>
+      </div>
+      <div id="funnels-root"><div class="pd-loading">加载漏斗与路径分析引擎...</div></div>
+    </div>
+
+    <div class="view-pane${actP("cohorts")}" data-view-pane="cohorts">
+      <div class="sec-head is-view-top" id="cohorts-section">
+        <div><h1 class="sec-title">留存矩阵、人群分群与用户画像</h1><p class="sec-desc">365 天 D1–D30 队列留存热力图、生命周期四象限、动态人群规则对比与单用户全链路时间轴</p></div>
+        <div class="top-actions">${segBtns("coh-sub-tabs", "data-cohsub", [["retention", "留存与生命周期"], ["cohorts", "人群与对比"], ["persons", "用户目录"]], "retention", "Cohorts mode")}<select class="select-ctl" id="coh-proj-select" aria-label="选择项目范围"></select></div>
+      </div>
+      <div id="cohorts-root"><div class="pd-loading">加载留存与人群分析引擎...</div></div>
+    </div>
+
+    <div class="view-pane${actP("ai")}" data-view-pane="ai">
+      <div class="sec-head is-view-top" id="ai-section">
+        <div><h1 class="sec-title">AI 数据分析师与智能简报</h1><p class="sec-desc">自然语言问数（自动调用 D1 漏斗 / 留存 / 人群 / 异动工具链，每条结论附真实查询证据）与周期诊断周报</p></div>
+        <div class="top-actions"><select class="select-ctl" id="ai-proj-select" aria-label="分析范围"></select>${segBtns("ai-win-tabs", "data-aiwin", [["today", "24h"], ["d7", "7 天"], ["d30", "30 天"]], "d7", "AI window")}<button type="button" class="btn btn-primary" id="btn-ai-briefing">生成本周简报</button></div>
+      </div>
+      <div id="ai-root"><div class="pd-loading">初始化 AI 分析师与简报归档...</div></div>
     </div>
 
     <div class="view-pane${actP("architecture")}" data-view-pane="architecture">
@@ -232,7 +260,12 @@ export function renderStatusHtml(report, history, traffic, auth = null, accountU
   </main>
 </div></div>
 <div class="cmd-backdrop" id="cmd-backdrop" aria-hidden="true"></div>
-<div class="cmd-modal" id="cmd-modal" role="dialog" aria-modal="true" aria-label="快速跳转与项目检索" aria-hidden="true"><div class="cmd-head">${svg("search")}<input id="cmd-input" type="search" placeholder="输入栏目名或任意项目名称 / 域名 / ID..." autocomplete="off"><button type="button" class="btn cmd-close-btn" id="cmd-close">Esc</button></div><div class="cmd-list" id="cmd-list"></div><div class="cmd-foot"><span><span class="keycap">↑</span> <span class="keycap">↓</span> 选择 · <span class="keycap">Enter</span> 打开</span><span>支持 7 个栏目与 ${ALL_SITES.length} 个项目</span></div></div>
+<div class="cmd-modal" id="cmd-modal" role="dialog" aria-modal="true" aria-label="快速跳转与项目检索" aria-hidden="true"><div class="cmd-head">${svg("search")}<input id="cmd-input" type="search" placeholder="输入栏目名或任意项目名称 / 域名 / ID..." autocomplete="off"><button type="button" class="btn cmd-close-btn" id="cmd-close">Esc</button></div><div class="cmd-list" id="cmd-list"></div><div class="cmd-foot"><span><span class="keycap">↑</span> <span class="keycap">↓</span> 选择 · <span class="keycap">Enter</span> 打开</span><span>支持 10 个栏目与 ${ALL_SITES.length} 个项目</span></div></div>
+<div class="drawer-backdrop" id="person-backdrop" aria-hidden="true"></div>
+<aside class="proj-drawer" id="person-drawer" role="dialog" aria-modal="true" aria-labelledby="per-title" aria-hidden="true">
+  <header class="pd-head"><div class="pd-head-top"><div class="pd-title-wrap"><div class="pd-badges" id="per-badges"></div><h2 class="pd-title" id="per-title">用户行为时间轴</h2><div class="pd-subtitle" id="per-subtitle"></div></div><div class="pd-head-acts"><button type="button" class="btn pd-close" id="per-close" aria-label="关闭用户画像">${svg("close")}</button></div></div></header>
+  <div class="pd-body" id="per-body"></div>
+</aside>
 <div class="drawer-backdrop" id="proj-backdrop" aria-hidden="true"></div>
 <aside class="proj-drawer" id="proj-drawer" role="dialog" aria-modal="true" aria-labelledby="pd-title" aria-hidden="true">
   <header class="pd-head">

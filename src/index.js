@@ -16,24 +16,39 @@ import {
   loadTraffic, resolveProjectScope, slimTrafficForHtml,
 } from "./edge.js";
 import {
-  collectCorsHeaders, computeVisitorHash, ingestTelemetryEvents, isAllowedCollectOrigin,
-  pruneOldTelemetry, queryProjectTelemetry, queryTelemetryOverview, sanitizeCollectEvent,
+  collectCorsHeaders, computeIdentifiedPersonId, computeVisitorHash, detectV9Schema, ingestTelemetryEvents,
+  isAllowedCollectOrigin, pruneOldTelemetry, queryProjectTelemetry, queryTelemetryOverview,
+  resolveIdentityNamespace, sanitizeCollectEvent, verifyIdentifySignature,
 } from "./telemetry.js";
+import {
+  BUILTIN_COHORTS, compareCohorts, compileCohortSql, deleteCohort, evaluateCohort,
+  inspectPersonTimeline, listCohorts, listPersons, redactPersonRow, redactTraits, saveCohort,
+} from "./cohorts.js";
+import {
+  deleteFunnel, detectAnomalies, executeSafeAnalyticsSql, listFunnels, queryEventsExplorer,
+  queryRetentionAndLifecycle, queryUserPaths, runFunnelAnalysis, saveFunnel,
+} from "./analytics.js";
 import { handleStatusMcp } from "./mcp.js";
+import { generateWeeklyBriefing, listInsights, runAiAnalysis } from "./ai_analyst.js";
 import { renderStatusHtml } from "./shell.js";
 
 const CONSOLE_SECTIONS = {
   "/": "overview", "/probes": "probes", "/catalog": "catalog",
-  "/traffic": "traffic", "/telemetry": "telemetry", "/architecture": "architecture", "/integrate": "integrate",
+  "/traffic": "traffic", "/telemetry": "telemetry", "/funnels": "funnels", "/cohorts": "cohorts", "/ai": "ai",
+  "/architecture": "architecture", "/integrate": "integrate",
 };
 const CATALOG_JSON = JSON.stringify(ALL_SITES);
 
 export {
-  authenticateRequest, buildWebhookPayload, checkPingRateLimit, computeVisitorHash, constantTimeEqual,
-  dispatchAlerts, enforceMonotonicWindows, fetchProjectAnalytics, fetchTrafficAnalytics, handleStatusMcp,
-  ingestTelemetryEvents, isAccessAuthorized, isAllowedCollectOrigin, isAllowedPingUrl,
-  mintEmergencyCookieValue, queryProjectTelemetry, queryTelemetryOverview, resolveProjectScope,
-  runAllChecks, sanitizeCollectEvent, slimTrafficForHtml, verifyEmergencyCookie,
+  authenticateRequest, BUILTIN_COHORTS, buildWebhookPayload, checkPingRateLimit, compareCohorts, compileCohortSql,
+  computeIdentifiedPersonId, computeVisitorHash, constantTimeEqual, deleteCohort, deleteFunnel, detectAnomalies,
+  detectV9Schema, dispatchAlerts, enforceMonotonicWindows, evaluateCohort, executeSafeAnalyticsSql,
+  fetchProjectAnalytics, fetchTrafficAnalytics, generateWeeklyBriefing, handleStatusMcp, ingestTelemetryEvents,
+  inspectPersonTimeline, isAccessAuthorized, isAllowedCollectOrigin, isAllowedPingUrl, listCohorts, listFunnels,
+  listInsights, listPersons, mintEmergencyCookieValue, queryEventsExplorer, queryProjectTelemetry,
+  queryRetentionAndLifecycle, queryTelemetryOverview, queryUserPaths, redactPersonRow, redactTraits,
+  resolveIdentityNamespace, resolveProjectScope, runAiAnalysis, runAllChecks, runFunnelAnalysis,
+  sanitizeCollectEvent, saveCohort, saveFunnel, slimTrafficForHtml, verifyEmergencyCookie, verifyIdentifySignature,
 };
 
 export default {
@@ -179,7 +194,106 @@ export default {
       return Response.json(data, { headers: { "cache-control": "private, max-age=30", "x-robots-tag": "noindex, nofollow", "server-timing": timingHeader(t0, meta.tier || data.engine || "D1") } });
     }
 
+    // 7B. v9.0 Product Analytics REST APIs (Events, Funnels, Paths, Retention, Cohorts, Persons, Anomalies)
+    const apiJson = (res, cache = "no-store") => Response.json(res, {
+      status: res?.status || (res?.ok === false ? 400 : 200),
+      headers: { "cache-control": cache, "x-robots-tag": "noindex, nofollow", "server-timing": timingHeader(t0, "v9") },
+    });
+    if (normP === "/api/events.json") {
+      return apiJson(await queryEventsExplorer(env, {
+        projectId: url.searchParams.get("id") || "*", win: url.searchParams.get("win") || "d7",
+        event: url.searchParams.get("event") || "", prop: url.searchParams.get("prop") || "",
+        cohortId: url.searchParams.get("cohort") || "", limit: url.searchParams.get("limit") || 40,
+      }, auth));
+    }
+    if (normP === "/api/retention.json") {
+      return apiJson(await queryRetentionAndLifecycle(env, {
+        projectId: url.searchParams.get("id") || "*", unit: url.searchParams.get("unit") || "day",
+        cohortId: url.searchParams.get("cohort") || "", ctx,
+      }), "private, max-age=30");
+    }
+    if (normP === "/api/paths.json") {
+      return apiJson(await queryUserPaths(env, {
+        projectId: url.searchParams.get("id") || CFG.defaultProjectId, win: url.searchParams.get("win") || "d7",
+        direction: url.searchParams.get("direction") || "forward", anchor: url.searchParams.get("anchor") || "/",
+        maxSteps: url.searchParams.get("steps") || 4,
+      }));
+    }
+    if (normP === "/api/anomalies.json") {
+      return apiJson(await detectAnomalies(env, { projectId: url.searchParams.get("id") || "*", win: url.searchParams.get("win") || "d7" }));
+    }
+    if (normP === "/api/funnels/run" && request.method === "POST") {
+      let body = {}; try { body = await request.json(); } catch {}
+      return apiJson(await runFunnelAnalysis(env, body, auth));
+    }
+    if (normP === "/api/funnels.json" || normP === "/api/funnels") {
+      if (request.method === "GET") return apiJson(await listFunnels(env, url.searchParams.get("id") || ""));
+      if (!auth.canOps) return apiJson({ ok: false, status: 403, error: "ops_permission_required" });
+      if (request.method === "POST" || request.method === "PUT") {
+        let body = {}; try { body = await request.json(); } catch {}
+        return apiJson(await saveFunnel(env, body));
+      }
+      if (request.method === "DELETE") return apiJson(await deleteFunnel(env, url.searchParams.get("id") || ""));
+    }
+    if (normP.startsWith("/api/funnels/") && request.method === "DELETE") {
+      if (!auth.canOps) return apiJson({ ok: false, status: 403, error: "ops_permission_required" });
+      return apiJson(await deleteFunnel(env, decodeURIComponent(normP.slice("/api/funnels/".length))));
+    }
+    if (normP === "/api/cohorts/compare" && request.method === "POST") {
+      let body = {}; try { body = await request.json(); } catch {}
+      return apiJson(await compareCohorts(env, body, auth));
+    }
+    if (normP === "/api/cohorts.json" || normP === "/api/cohorts") {
+      if (request.method === "GET") {
+        const evalId = url.searchParams.get("evaluate") || "";
+        const pid = url.searchParams.get("id") || "*";
+        const base = await listCohorts(env, pid);
+        if (evalId) base.evaluation = await evaluateCohort(env, evalId, { projectId: pid }, auth);
+        return apiJson(base);
+      }
+      if (!auth.canOps) return apiJson({ ok: false, status: 403, error: "ops_permission_required" });
+      if (request.method === "POST" || request.method === "PUT") {
+        let body = {}; try { body = await request.json(); } catch {}
+        return apiJson(await saveCohort(env, body));
+      }
+      if (request.method === "DELETE") return apiJson(await deleteCohort(env, url.searchParams.get("id") || ""));
+    }
+    if (normP.startsWith("/api/cohorts/") && request.method === "DELETE") {
+      if (!auth.canOps) return apiJson({ ok: false, status: 403, error: "ops_permission_required" });
+      return apiJson(await deleteCohort(env, decodeURIComponent(normP.slice("/api/cohorts/".length))));
+    }
+    if (normP === "/api/persons.json" || normP === "/api/persons") {
+      return apiJson(await listPersons(env, {
+        projectId: url.searchParams.get("id") || "*", kind: url.searchParams.get("kind") || "all",
+        q: url.searchParams.get("q") || "", cohortId: url.searchParams.get("cohort") || "",
+        limit: url.searchParams.get("limit") || 30, offset: url.searchParams.get("offset") || 0,
+      }, auth));
+    }
+    if (normP.startsWith("/api/persons/")) {
+      const personId = decodeURIComponent(normP.slice("/api/persons/".length));
+      return apiJson(await inspectPersonTimeline(env, personId, { limit: url.searchParams.get("limit") || 80 }, auth));
+    }
+    if (normP === "/api/sql" && request.method === "POST") {
+      let body = {}; try { body = await request.json(); } catch {}
+      return apiJson(await executeSafeAnalyticsSql(env, body?.sql || "", auth));
+    }
+    if (normP === "/api/ai/analyze" && request.method === "POST") {
+      let body = {}; try { body = await request.json(); } catch {}
+      return apiJson(await runAiAnalysis(env, body, auth, fetch));
+    }
+    if (normP === "/api/ai/briefing" && request.method === "POST") {
+      if (!auth.canOps) return apiJson({ ok: false, status: 403, error: "ops_permission_required" });
+      let body = {}; try { body = await request.json(); } catch {}
+      return apiJson(await generateWeeklyBriefing(env, body, fetch));
+    }
+    if (normP === "/api/insights.json") {
+      return apiJson(await listInsights(env, url.searchParams.get("limit") || 20));
+    }
+
     if (normP === "/mcp") return handleStatusMcp(request, env, auth, fetch);
+    if (normP.startsWith("/api/") && normP !== "/api/status.json") {
+      return apiJson({ ok: false, status: 404, error: "not_found" });
+    }
 
     const forceRun = normP === "/run" || url.searchParams.get("run") === "1";
     if (forceRun && !auth.canOps) return Response.json({ ok: false, error: "ops_permission_required" }, { status: 403, headers: baseHeaders });
@@ -219,7 +333,7 @@ export default {
     return Response.json(report, { status: report.ok ? 200 : 503, headers: { ...respHeaders, "server-timing": timingHeader(t0, tier) } });
   },
 
-  async scheduled(_controller, env) {
+  async scheduled(controller, env) {
     const [report] = await Promise.all([runAllChecks(), loadTraffic(env, true).catch(() => null), pruneOldTelemetry(env).catch(() => 0)]);
     const failedIds = report.failed.map((f) => f.id).sort();
     let prevFailed = [];
@@ -230,5 +344,10 @@ export default {
       await recordHistory(env, report);
     }
     await dispatchAlerts(env, report, failedIds.filter((id) => !prevFailed.includes(id)), prevFailed.filter((id) => !failedIds.includes(id)));
+    // On Mondays at the 00:25 UTC run, generate and archive the weekly product intelligence briefing
+    const now = new Date();
+    if (now.getUTCDay() === 1 && now.getUTCHours() === 0) {
+      await generateWeeklyBriefing(env, { dispatch: String(env?.WEEKLY_BRIEFING_DISPATCH || "") === "1" }).catch(() => null);
+    }
   },
 };
